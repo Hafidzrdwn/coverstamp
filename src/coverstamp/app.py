@@ -1,16 +1,18 @@
 import sys
 import time
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 
 import cv2
 import numpy as np
 
-from coverstamp.camera import CameraError, open_source, read_frame
+from coverstamp.camera import FRAME_SIZE, CameraError, open_source, read_frame
 from coverstamp.config import AppConfig
 from coverstamp.geometry import Rect
 from coverstamp.gestures import Hand, PinchDetector, box_from_hands
 from coverstamp.hud import FpsMeter, HudState, draw_hud
+from coverstamp.recorder import Recorder, RecorderError, recording_path
 from coverstamp.render import box_thickness, draw_box, draw_placeholder
 from coverstamp.smoothing import BoxHold, BoxSmoother
 from coverstamp.stack import CoverStack
@@ -27,6 +29,7 @@ HELP_KEYS = {ord("h"), ord("H")}
 MODE_KEYS = {ord("m"), ord("M")}
 RESET_KEYS = {ord("r"), ord("R")}
 MANUAL_STAMP_KEYS = {ord("t"), ord("T")}
+RECORD_KEY = ord(" ")
 MANUAL_STAMP_FRAC = 0.6
 
 
@@ -114,7 +117,7 @@ class LiveSession:
 def run_app(cfg: AppConfig, source: Path | None) -> int:
     try:
         return _run_loop(cfg, source)
-    except (CameraError, ModelMissingError) as error:
+    except (CameraError, ModelMissingError, RecorderError) as error:
         print(error, file=sys.stderr)
         return 1
 
@@ -130,6 +133,8 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
     fps_meter = FpsMeter()
     show_help = True
     fullscreen = False
+    recorder: Recorder | None = None
+    rec_start = 0.0
     cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(WINDOW_NAME, cfg.camera.width, cfg.camera.height)
     start = time.perf_counter()
@@ -153,8 +158,11 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
 
             output = frame
             session.draw(output)
+            if recorder is not None:
+                recorder.push(output, t)
 
             hud = session.hud_state(t)
+            hud.rec_elapsed = t - rec_start
             hud.fps = fps_meter.tick(t)
             hud.show_help = show_help
             preview = output.copy()
@@ -163,8 +171,17 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
 
             key = cv2.waitKey(_wait_ms(frame_start, frame_interval)) & 0xFF
             if key in QUIT_KEYS or not _window_is_open():
+                if recorder is not None:
+                    _stop_recording(session, recorder)
+                    recorder = None
                 return 0
-            if key in FULLSCREEN_KEYS:
+            if key == RECORD_KEY:
+                if recorder is None:
+                    recorder, rec_start = _start_recording(cfg, session, t), t
+                else:
+                    _stop_recording(session, recorder)
+                    recorder = None
+            elif key in FULLSCREEN_KEYS:
                 fullscreen = not fullscreen
                 _set_fullscreen(fullscreen)
             elif key in HELP_KEYS:
@@ -176,9 +193,40 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
             elif key in MANUAL_STAMP_KEYS:
                 session.manual_stamp(t, frame_w, frame_h)
     finally:
+        if recorder is not None:
+            _stop_recording_quietly(session, recorder)
         hand_tracker.close()
         capture.release()
         cv2.destroyAllWindows()
+
+
+def _start_recording(cfg: AppConfig, session: LiveSession, t: float) -> Recorder:
+    session.recording = True
+    session.reset(t)
+    recorder = Recorder(
+        recording_path(Path(cfg.output.dir), datetime.now()),
+        size=FRAME_SIZE,
+        fps=cfg.output.fps,
+        crf=cfg.output.crf,
+        preset=cfg.output.preset,
+    )
+    recorder.start(t)
+    print(f"Merekam ke {recorder.path} ... (Spasi untuk berhenti)")
+    return recorder
+
+
+def _stop_recording(session: LiveSession, recorder: Recorder) -> None:
+    session.recording = False
+    path = recorder.stop()
+    print(f"Rekaman disimpan: {path.resolve()}")
+
+
+def _stop_recording_quietly(session: LiveSession, recorder: Recorder) -> None:
+    try:
+        _stop_recording(session, recorder)
+    except RecorderError:
+        # Only reached while another error is already propagating; that one is reported.
+        pass
 
 
 def _center_rect(frame_w: int, frame_h: int, frac: float) -> Rect:
