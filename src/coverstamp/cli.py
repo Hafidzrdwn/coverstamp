@@ -4,9 +4,8 @@ from pathlib import Path
 
 from coverstamp.app import run_app
 from coverstamp.config import ConfigError, load_config
-from coverstamp.tracking.models import ModelDownloadError, download_models
+from coverstamp.tracking.models import MODELS_DIR, ModelDownloadError, download_models
 
-MODELS_DIR = Path("models")
 DEFAULT_CONFIG = Path("config.toml")
 
 

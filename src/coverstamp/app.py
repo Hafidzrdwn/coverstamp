@@ -6,8 +6,13 @@ import cv2
 
 from coverstamp.camera import CameraError, open_source, read_frame
 from coverstamp.config import AppConfig
+from coverstamp.gestures import box_from_hands
 from coverstamp.hud import FpsMeter, HudState, draw_hud
-from coverstamp.tracking.models import ModelMissingError
+from coverstamp.render import box_thickness, draw_box
+from coverstamp.smoothing import BoxSmoother
+from coverstamp.tracking.clock import MonotonicMs
+from coverstamp.tracking.hands import HandTracker
+from coverstamp.tracking.models import MODELS_DIR, ModelMissingError, require_model
 
 WINDOW_NAME = "coverstamp"
 KEY_ESC = 27
@@ -25,7 +30,13 @@ def run_app(cfg: AppConfig, source: Path | None) -> int:
 
 
 def _run_loop(cfg: AppConfig, source: Path | None) -> int:
+    hand_model = require_model(MODELS_DIR, "hand_landmarker.task")
     capture = open_source(cfg.camera, source)
+    hand_tracker = HandTracker(hand_model)
+    box_smoother = BoxSmoother(
+        cfg.box.one_euro_min_cutoff, cfg.box.one_euro_beta, cfg.box.lost_reset_s
+    )
+    clock = MonotonicMs()
     is_file = source is not None
     frame_interval = _file_frame_interval(capture) if is_file else 0.0
     hud = HudState(
@@ -50,8 +61,18 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
                 )
                 return 1
 
-            hud.fps = fps_meter.tick(frame_start - start)
-            preview = frame.copy()
+            t = frame_start - start
+            frame_h, frame_w = frame.shape[:2]
+            hands = hand_tracker.detect(frame, clock.next(t))
+            raw_box = box_from_hands(hands, frame_w, frame_h, cfg.box.min_size_frac)
+            box = box_smoother.update(t, raw_box)
+
+            output = frame
+            if box is not None:
+                draw_box(output, box, cfg.box.color, box_thickness(frame_w))
+
+            hud.fps = fps_meter.tick(t)
+            preview = output.copy()
             draw_hud(preview, hud)
             cv2.imshow(WINDOW_NAME, preview)
 
@@ -64,6 +85,7 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
             elif key in HELP_KEYS:
                 hud.show_help = not hud.show_help
     finally:
+        hand_tracker.close()
         capture.release()
         cv2.destroyAllWindows()
 

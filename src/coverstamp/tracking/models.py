@@ -2,6 +2,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+MODELS_DIR = Path("models")
 DOWNLOAD_COMMAND = "uv run coverstamp download-models"
 CHUNK_BYTES = 256 * 1024
 
