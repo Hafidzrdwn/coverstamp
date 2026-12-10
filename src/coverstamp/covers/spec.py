@@ -139,6 +139,8 @@ COVERS: dict[str, CoverSpec] = {
             "dark_hex": "#0B0909",
             "light_hex": "#DE2127",
             "gamma": 1.4,
+            "stretch_percentiles": (5.0, 95.0),
+            "light_head_frac": 0.35,
             "light_falloff_end": 0.65,
             "light_min": 0.15,
             "feather_frac": 0.008,

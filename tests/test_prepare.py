@@ -13,7 +13,7 @@ from coverstamp.covers.prepare import (
     silhouette_hex,
     trail_hex,
 )
-from coverstamp.covers.spec import CoverSpec
+from coverstamp.covers.spec import CoverSpec, Region
 
 
 def test_missing_cover_message(tmp_path: Path) -> None:
@@ -106,3 +106,20 @@ def test_square_override_of_other_size_is_resized(tmp_path: Path) -> None:
 def test_override_with_other_aspect_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(PrepareError, match="cx_plate.png"):
         plate_from_override(tmp_path, (100, 60))
+
+
+def test_override_plate_still_erases_keep_regions(tmp_path: Path) -> None:
+    overrides = tmp_path / "overrides"
+    overrides.mkdir()
+    override = np.full((100, 100, 3), 77, np.uint8)
+    override[15:25, 15:25] = 255
+    cv2.imwrite(str(overrides / "cx_plate.png"), override)
+    spec = CoverSpec(
+        id="cx", file="cx.png", look="mini_tv_warm", keep=(Region("pa", (0.1, 0.1, 0.3, 0.3)),)
+    )
+
+    prepared = prepare_cover(
+        spec, np.zeros((100, 100, 3), np.uint8), SinglePointSegmenter(), overrides, tmp_path
+    )
+
+    assert abs(int(prepared.plate[20, 20, 0]) - 77) <= 4

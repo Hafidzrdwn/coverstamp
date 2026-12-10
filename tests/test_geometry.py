@@ -1,6 +1,6 @@
 import pytest
 
-from coverstamp.geometry import Rect, cover_fit, overlay_rect, pad_box
+from coverstamp.geometry import Rect, center_rect, cover_fit, overlay_rect, pad_box
 
 
 def test_rect_far_edges() -> None:
@@ -61,3 +61,7 @@ def test_overlay_rect_bottom_right_anchor() -> None:
 
     assert rect.x1 == pytest.approx(0.9808 * 400, abs=1)
     assert rect.y1 == pytest.approx(0.9842 * 800, abs=1)
+
+
+def test_center_rect_takes_fraction_of_frame() -> None:
+    assert center_rect(1280, 720, 0.6) == Rect(256, 144, 768, 432)

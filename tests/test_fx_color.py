@@ -1,7 +1,15 @@
 import numpy as np
 import pytest
 
-from coverstamp.fx.color import LabStats, bgr_to_hex, hex_to_bgr, lab_stats
+from coverstamp.fx.color import (
+    LabStats,
+    bgr_to_hex,
+    color_transfer,
+    duotone,
+    hex_to_bgr,
+    lab_stats,
+    stretch_levels,
+)
 
 
 def test_hex_to_bgr() -> None:
@@ -38,3 +46,85 @@ def test_lab_stats_dict_round_trip() -> None:
     stats = LabStats(mean=(50.0, 1.0, -2.0), std=(10.0, 3.0, 4.0))
 
     assert LabStats.from_dict(stats.to_dict()) == stats
+
+
+def noisy_image() -> np.ndarray:
+    rng = np.random.default_rng(7)
+    base = np.array([90, 120, 160], np.float32)
+    return np.clip(base + rng.normal(0, 20, (64, 64, 3)), 0, 255).astype(np.uint8)
+
+
+def test_color_transfer_to_own_stats_changes_little() -> None:
+    img = noisy_image()
+
+    out = color_transfer(img, lab_stats(img), 1.0)
+
+    assert np.abs(out.astype(int) - img.astype(int)).mean() < 2
+
+
+def test_color_transfer_reaches_target_mean() -> None:
+    target = LabStats(mean=(60.0, 15.0, -10.0), std=(12.0, 6.0, 6.0))
+
+    out = color_transfer(noisy_image(), target, 1.0)
+
+    assert lab_stats(out).mean == pytest.approx(target.mean, abs=2)
+
+
+def test_color_transfer_zero_strength_is_identity() -> None:
+    img = noisy_image()
+    target = LabStats(mean=(60.0, 15.0, -10.0), std=(12.0, 6.0, 6.0))
+
+    assert np.abs(color_transfer(img, target, 0.0).astype(int) - img).max() <= 1
+
+
+def test_color_transfer_uses_mask_for_source_stats() -> None:
+    img = np.zeros((10, 10, 3), np.uint8)
+    img[:, 5:] = 128
+    mask = np.zeros((10, 10), np.float32)
+    mask[:, 5:] = 1
+    gray = lab_stats(img[:, 5:])
+
+    out = color_transfer(img, gray, 1.0, mask)
+
+    assert np.abs(out[:, 5:].astype(int) - 128).max() <= 1
+
+
+def test_duotone_maps_black_and_white_to_ends() -> None:
+    black = np.zeros((4, 4, 3), np.uint8)
+    white = np.full((4, 4, 3), 255, np.uint8)
+
+    assert tuple(duotone(black, "#0B0909", "#DE2127", 1.4)[0, 0]) == hex_to_bgr("#0B0909")
+    assert tuple(duotone(white, "#0B0909", "#DE2127", 1.4)[0, 0]) == hex_to_bgr("#DE2127")
+
+
+def test_duotone_gamma_darkens_midtones() -> None:
+    gray = np.full((2, 2, 3), 128, np.uint8)
+
+    plain = duotone(gray, "#000000", "#FFFFFF", 1.0)
+    darker = duotone(gray, "#000000", "#FFFFFF", 1.4)
+
+    assert int(darker[0, 0, 0]) < int(plain[0, 0, 0])
+
+
+def test_stretch_levels_spans_full_range_inside_mask() -> None:
+    gray = np.tile(np.linspace(40, 100, 50, dtype=np.float32), (10, 1)).astype(np.uint8)
+    img = np.dstack([gray, gray, gray])
+    mask = np.ones((10, 50), np.float32)
+
+    out = stretch_levels(img, mask, 5.0, 95.0)
+
+    assert out.shape == (10, 50, 3)
+    assert out.min() == 0 and out.max() == 255
+    assert np.array_equal(out[..., 0], out[..., 2])
+
+
+def test_stretch_levels_reads_percentiles_from_mask_only() -> None:
+    img = np.full((10, 20, 3), 250, np.uint8)
+    img[:, :10] = np.linspace(40, 100, 10, dtype=np.float32).astype(np.uint8)[None, :, None]
+    mask = np.zeros((10, 20), np.float32)
+    mask[:, :10] = 1
+
+    out = stretch_levels(img, mask, 5.0, 95.0)
+
+    assert out[:, 9].min() >= 240
+    assert out[:, 0].max() <= 15

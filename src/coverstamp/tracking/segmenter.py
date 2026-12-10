@@ -6,6 +6,11 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
+SEG_MODEL_FILES = {
+    "landscape": "selfie_segmenter_landscape.tflite",
+    "multiclass": "selfie_multiclass_256x256.tflite",
+}
+
 
 class PersonSegmenter:
     def __init__(
@@ -37,6 +42,9 @@ class PersonSegmenter:
             person = (1 - self._smoothing) * person + self._smoothing * self._previous
         self._previous = person
         return person
+
+    def reset(self) -> None:
+        self._previous = None
 
     def close(self) -> None:
         self._segmenter.close()

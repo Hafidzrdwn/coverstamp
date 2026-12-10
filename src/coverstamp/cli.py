@@ -3,8 +3,11 @@ import sys
 from pathlib import Path
 
 from coverstamp.app import run_app
-from coverstamp.config import ConfigError, load_config
+from coverstamp.config import AppConfig, ConfigError, load_config
+from coverstamp.covers.assets import CACHE_DIR, AssetsMissingError
 from coverstamp.covers.prepare import CoverFileError, PrepareError, prepare_all
+from coverstamp.covers.preview import PreviewError, render_preview
+from coverstamp.covers.spec import COVERS, DEFAULT_ORDER
 from coverstamp.tracking.models import (
     MODELS_DIR,
     ModelDownloadError,
@@ -14,7 +17,7 @@ from coverstamp.tracking.models import (
 
 DEFAULT_CONFIG = Path("config.toml")
 COVERS_DIR = Path("assets") / "covers"
-CACHE_DIR = Path("assets") / "cache"
+PREVIEW_PATH = Path("output") / "preview_grid.png"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,7 +35,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     preview = commands.add_parser("preview", help="render grid preview dari gambar diam")
     preview.add_argument("--image", type=Path, required=True, help="foto untuk dites")
-    preview.add_argument("--cover", help="id satu cover saja, misal c3")
+    preview.add_argument("--cover", choices=list(COVERS), help="id satu cover saja, misal c3")
+    preview.add_argument("--config", type=Path, help="file config (default: config.toml)")
 
     commands.add_parser("download-models", help="unduh model MediaPipe ke models/")
     return parser
@@ -46,21 +50,41 @@ def main(argv: list[str] | None = None) -> int:
         case "prepare":
             return _prepare()
         case "preview":
-            return _not_implemented(7)
+            return _preview(args.image, args.cover, args.config)
         case "download-models":
             return _download_models()
     return 1
 
 
-def _run(source: Path | None, config_path: Path | None) -> int:
+def _load_config(config_path: Path | None) -> AppConfig | None:
     if config_path is None and DEFAULT_CONFIG.is_file():
         config_path = DEFAULT_CONFIG
     try:
-        cfg = load_config(config_path)
+        return load_config(config_path)
     except ConfigError as error:
         print(error, file=sys.stderr)
+        return None
+
+
+def _run(source: Path | None, config_path: Path | None) -> int:
+    cfg = _load_config(config_path)
+    if cfg is None:
         return 1
     return run_app(cfg, source)
+
+
+def _preview(image: Path, cover_id: str | None, config_path: Path | None) -> int:
+    cfg = _load_config(config_path)
+    if cfg is None:
+        return 1
+    cover_ids = [cover_id] if cover_id else list(DEFAULT_ORDER)
+    try:
+        path = render_preview(image, cover_ids, PREVIEW_PATH, cfg)
+    except (PreviewError, AssetsMissingError, ModelMissingError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"Preview disimpan: {path}")
+    return 0
 
 
 def _prepare() -> int:
@@ -69,11 +93,6 @@ def _prepare() -> int:
     except (CoverFileError, PrepareError, ModelMissingError) as error:
         print(error, file=sys.stderr)
         return 1
-    return 0
-
-
-def _not_implemented(phase: int) -> int:
-    print(f"belum diimplementasi (fase {phase})")
     return 0
 
 

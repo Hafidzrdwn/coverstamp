@@ -73,3 +73,8 @@ def _anchored_start(start: float, end: float, display_len: int, size: float) -> 
     if center > 0.6:
         return end * display_len - size
     return center * display_len - size / 2
+
+
+def center_rect(frame_w: int, frame_h: int, frac: float) -> Rect:
+    w, h = round(frame_w * frac), round(frame_h * frac)
+    return Rect((frame_w - w) // 2, (frame_h - h) // 2, w, h)

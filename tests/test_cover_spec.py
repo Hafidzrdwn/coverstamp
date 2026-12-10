@@ -68,3 +68,10 @@ def test_overlay_regions() -> None:
 
 def test_c2_uses_wider_artist_mask() -> None:
     assert COVERS["c2"].params["artist_dilate_frac"] == 0.06
+
+
+def test_c8_stretches_levels_and_lights_the_head() -> None:
+    params = COVERS["c8"].params
+
+    assert params["stretch_percentiles"] == (5.0, 95.0)
+    assert params["light_head_frac"] == 0.35

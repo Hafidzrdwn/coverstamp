@@ -222,7 +222,8 @@ def _plate(
         overrides_dir / f"{spec.id}_plate.png", image.shape[:2], cv2.IMREAD_COLOR
     )
     if override is not None:
-        return override
+        # Hand-made or AI plates often keep the label, which would show beside the overlay.
+        return _filled_plate(spec, override, _regions_mask(spec.keep, image.shape[:2]))
     if spec.plate.startswith("solid:"):
         return np.full_like(image, hex_to_bgr(spec.plate.removeprefix("solid:")))
     return _filled_plate(spec, image, fill_mask)

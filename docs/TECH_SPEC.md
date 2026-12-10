@@ -361,8 +361,8 @@ Istilah:
 3. Komposit di atas plate (latar malam asli tanpa figur). Seluruh cover di-blur σ 1.2 px, lalu grain σ 8 di seluruh cover, berganti tiap frame.
 
 **c8 `red_sidelight`**: lampu merah dari samping.
-1. Layer orang: luminance → `duotone(dark=#0B0909, light=#DE2127, gamma=1.4)`.
-2. Cahaya samping: dalam bounding box mask orang, faktor terang turun dari 1.0 di tepi kiri ke 0.15 di 65% lebar bbox (smoothstep), lalu tetap 0.15 sampai kanan.
+1. Layer orang: luminance diregangkan dulu per frame (persentil 5% dari area orang → hitam, persentil 95% → putih), dikali faktor cahaya samping, lalu `duotone(dark=#0B0909, light=#DE2127, gamma=1.4)`. Peregangan ini dibutuhkan karena wajah sering gelap di webcam (misal membelakangi jendela), dan tanpa itu hasilnya hampir hitam semua.
+2. Cahaya samping: dalam bounding box **kepala** (35% bagian atas tinggi mask orang), faktor terang turun dari 1.0 di tepi kiri ke 0.15 di 65% lebar bbox (smoothstep), lalu tetap 0.15 sampai kanan. Kalau bbox diambil dari seluruh badan, bahu yang lebar membuat wajah masuk zona redup.
 3. Feather σ 0.8% `cw`. Komposit di atas plate. Grain σ 2.5.
 
 ### 10.4 Aturan render umum
@@ -433,6 +433,8 @@ Hasil tes di c2: latar gradasi biru terisi mulus, asal mask artisnya cukup lebar
 | `overrides/{id}_plate.png` | Plate jadi, seukuran cover | Hasil fill jelek, edit manual (misal Photopea atau AI image editor) |
 | `overrides/c3_stickers_mask.png` | Mask putih = stiker | Hasil draft stiker belum bersih |
 | `overrides/c4_{eye_strip,banana,heart}_mask.png` | Mask elemen seukuran cover | Potongan elemen kurang rapi |
+
+Region `keep` (label `pa`, `title`) tetap ditambal otomatis di atas `{id}_plate.png`, jadi label yang ikut tersisa di plate buatan tangan atau AI tidak muncul dobel di samping overlay.
 
 Override boleh beda ukuran asal perbandingan sisinya sama dengan cover (toleransi 2%). `prepare` mengubah ukurannya otomatis (Lanczos). Kalau perbandingannya beda, `prepare` berhenti dengan pesan yang menyebut nama file-nya. File di `overrides/` tidak pernah ditimpa.
 

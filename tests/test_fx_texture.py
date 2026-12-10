@@ -1,6 +1,6 @@
 import numpy as np
 
-from coverstamp.fx.texture import add_grain, estimate_grain
+from coverstamp.fx.texture import add_grain, estimate_grain, motion_blur
 
 
 def test_zero_grain_is_identical() -> None:
@@ -38,3 +38,19 @@ def test_estimate_grain_uses_mask() -> None:
     left[:, :50] = 1
 
     assert estimate_grain(img, left) < 1
+
+
+def test_motion_blur_spreads_only_horizontally() -> None:
+    img = np.zeros((21, 21, 3), np.uint8)
+    img[10, 10] = 255
+
+    out = motion_blur(img, 5)
+
+    assert np.count_nonzero(out[10, :, 0]) == 5
+    assert out[9].max() == 0 and out[11].max() == 0
+
+
+def test_motion_blur_length_one_is_identity() -> None:
+    img = np.random.default_rng(8).integers(0, 255, (10, 10, 3), dtype=np.uint8)
+
+    assert np.array_equal(motion_blur(img, 1), img)

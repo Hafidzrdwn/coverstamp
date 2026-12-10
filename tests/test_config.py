@@ -69,3 +69,8 @@ def test_missing_file_raises(tmp_path: Path) -> None:
 def test_broken_toml_raises(tmp_path: Path) -> None:
     with pytest.raises(ConfigError):
         load_config(write_toml(tmp_path, "[trigger\n"))
+
+
+def test_unknown_seg_model_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="seg_model"):
+        load_config(write_toml(tmp_path, '[perf]\nseg_model = "huge"\n'))

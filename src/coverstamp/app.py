@@ -5,20 +5,22 @@ from datetime import datetime
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 from coverstamp.camera import FRAME_SIZE, CameraError, open_source, read_frame
 from coverstamp.config import AppConfig
-from coverstamp.geometry import Rect
+from coverstamp.covers.assets import CACHE_DIR, AssetsMissingError, CoverAssets, load_assets
+from coverstamp.covers.spec import COVERS
+from coverstamp.geometry import Rect, center_rect
 from coverstamp.gestures import Hand, PinchDetector, anchor_point, box_from_hands, pinch_ratio
 from coverstamp.hud import FpsMeter, HudState, draw_hud
 from coverstamp.recorder import Recorder, RecorderError, recording_path
-from coverstamp.render import box_thickness, draw_box, draw_placeholder
+from coverstamp.render import Renderer
 from coverstamp.smoothing import BoxHold, BoxSmoother
 from coverstamp.stack import CoverStack
 from coverstamp.tracking.clock import MonotonicMs
 from coverstamp.tracking.hands import HandTracker
 from coverstamp.tracking.models import MODELS_DIR, ModelMissingError, require_model
+from coverstamp.tracking.segmenter import SEG_MODEL_FILES, PersonSegmenter
 from coverstamp.triggers import PinchTrigger, TimerTrigger, TriggerMode
 
 WINDOW_NAME = "coverstamp"
@@ -29,6 +31,7 @@ HELP_KEYS = {ord("h"), ord("H")}
 MODE_KEYS = {ord("m"), ord("M")}
 RESET_KEYS = {ord("r"), ord("R")}
 MANUAL_STAMP_KEYS = {ord("t"), ord("T")}
+TIMINGS_KEYS = {ord("d"), ord("D")}
 RECORD_KEY = ord(" ")
 MANUAL_STAMP_FRAC = 0.6
 
@@ -66,12 +69,6 @@ class LiveSession:
         if self.fresh_box is not None and self._should_stamp(t, pinched):
             self._stamp(self.fresh_box, t)
 
-    def draw(self, img: np.ndarray) -> None:
-        for cover in self.stack.items:
-            draw_placeholder(img, cover.rect, cover.cover_id)
-        if self.shown_box is not None:
-            draw_box(img, self.shown_box, self.cfg.box.color, box_thickness(img.shape[1]))
-
     def toggle_mode(self, t: float) -> None:
         if self.recording:
             return
@@ -83,7 +80,7 @@ class LiveSession:
         self._restart_timer(t)
 
     def manual_stamp(self, t: float, frame_w: int, frame_h: int) -> None:
-        rect = self.fresh_box or _center_rect(frame_w, frame_h, MANUAL_STAMP_FRAC)
+        rect = self.fresh_box or center_rect(frame_w, frame_h, MANUAL_STAMP_FRAC)
         self._stamp(rect, t)
 
     def hud_state(self, t: float) -> HudState:
@@ -127,21 +124,27 @@ class LiveSession:
 def run_app(cfg: AppConfig, source: Path | None) -> int:
     try:
         return _run_loop(cfg, source)
-    except (CameraError, ModelMissingError, RecorderError) as error:
+    except (CameraError, ModelMissingError, AssetsMissingError, RecorderError) as error:
         print(error, file=sys.stderr)
         return 1
 
 
 def _run_loop(cfg: AppConfig, source: Path | None) -> int:
     hand_model = require_model(MODELS_DIR, "hand_landmarker.task")
+    seg_model = require_model(MODELS_DIR, SEG_MODEL_FILES[cfg.perf.seg_model])
+    assets = load_assets(CACHE_DIR, {cover_id: COVERS[cover_id] for cover_id in cfg.covers.order})
+    renderer = Renderer(assets, cfg)
     capture = open_source(cfg.camera, source)
     hand_tracker = HandTracker(hand_model)
+    segmenter = PersonSegmenter(seg_model, "video")
     clock = MonotonicMs()
+    seg_clock = MonotonicMs()
     is_file = source is not None
     frame_interval = _file_frame_interval(capture) if is_file else 0.0
     session = LiveSession(cfg)
     fps_meter = FpsMeter()
     show_help = True
+    show_timings = False
     fullscreen = False
     recorder: Recorder | None = None
     rec_start = 0.0
@@ -163,11 +166,21 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
 
             t = frame_start - start
             frame_h, frame_w = frame.shape[:2]
+            timings: dict[str, float] = {}
+            stage_start = time.perf_counter()
             hands = hand_tracker.detect(frame, clock.next(t))
             session.step(t, hands, frame_w, frame_h)
+            stage_start = _lap(timings, "hands", stage_start)
 
-            output = frame
-            session.draw(output)
+            mask = None
+            if _needs_segmentation(session, assets):
+                mask = segmenter.segment(frame, seg_clock.next(t))
+            else:
+                segmenter.reset()
+            stage_start = _lap(timings, "seg", stage_start)
+
+            output = renderer.render(frame, t, session.stack, mask, None, session.shown_box)
+            _lap(timings, "render", stage_start)
             if recorder is not None:
                 recorder.push(output, t)
 
@@ -175,6 +188,7 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
             hud.rec_elapsed = t - rec_start
             hud.fps = fps_meter.tick(t)
             hud.show_help = show_help
+            hud.timings = timings if show_timings else None
             preview = output.copy()
             draw_hud(preview, hud)
             cv2.imshow(WINDOW_NAME, preview)
@@ -196,6 +210,8 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
                 _set_fullscreen(fullscreen)
             elif key in HELP_KEYS:
                 show_help = not show_help
+            elif key in TIMINGS_KEYS:
+                show_timings = not show_timings
             elif key in MODE_KEYS:
                 session.toggle_mode(t)
             elif key in RESET_KEYS:
@@ -206,6 +222,7 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
         if recorder is not None:
             _stop_recording_quietly(session, recorder)
         hand_tracker.close()
+        segmenter.close()
         capture.release()
         cv2.destroyAllWindows()
 
@@ -239,9 +256,14 @@ def _stop_recording_quietly(session: LiveSession, recorder: Recorder) -> None:
         pass
 
 
-def _center_rect(frame_w: int, frame_h: int, frac: float) -> Rect:
-    w, h = round(frame_w * frac), round(frame_h * frac)
-    return Rect((frame_w - w) // 2, (frame_h - h) // 2, w, h)
+def _needs_segmentation(session: LiveSession, assets: dict[str, CoverAssets]) -> bool:
+    return any(assets[cover.cover_id].spec.needs_segmentation for cover in session.stack.items)
+
+
+def _lap(timings: dict[str, float], stage: str, stage_start: float) -> float:
+    now = time.perf_counter()
+    timings[stage] = (now - stage_start) * 1000.0
+    return now
 
 
 def _file_frame_interval(capture: cv2.VideoCapture) -> float:

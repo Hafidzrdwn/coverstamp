@@ -5,6 +5,7 @@ from typing import Any
 
 TRIGGER_MODES = ("timer", "pinch")
 TRANSITION_KINDS = ("hardcut", "punch", "flash")
+SEG_MODELS = ("landscape", "multiclass")
 
 
 class ConfigError(Exception):
@@ -126,6 +127,7 @@ def _build_section(section_name: str, section_type: type, values: dict[str, Any]
 def _validate_choices(config: AppConfig) -> None:
     _require_choice("trigger", "mode", config.trigger.mode, TRIGGER_MODES)
     _require_choice("transition", "kind", config.transition.kind, TRANSITION_KINDS)
+    _require_choice("perf", "seg_model", config.perf.seg_model, SEG_MODELS)
 
 
 def _require_choice(section: str, key: str, value: str, choices: tuple[str, ...]) -> None:

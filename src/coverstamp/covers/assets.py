@@ -10,6 +10,7 @@ import numpy as np
 from coverstamp.covers.spec import CoverSpec
 
 PREPARE_COMMAND = "uv run coverstamp prepare"
+CACHE_DIR = Path("assets") / "cache"
 
 
 class AssetsMissingError(Exception):
