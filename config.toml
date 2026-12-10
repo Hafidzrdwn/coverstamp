@@ -11,7 +11,7 @@ interval_s = 4.0
 first_delay_s = 1.5
 pinch_threshold = 0.28
 pinch_release = 0.40
-pinch_hold_s = 0.15
+pinch_hold_s = 0.10
 pinch_cooldown_s = 1.0
 
 [box]

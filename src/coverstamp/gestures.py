@@ -62,25 +62,32 @@ def _stretch_to_min_aspect(
 
 class PinchDetector:
     def __init__(
-        self, threshold: float = 0.28, release: float = 0.40, hold_s: float = 0.15
+        self, threshold: float = 0.28, release: float = 0.40, hold_s: float = 0.10
     ) -> None:
         self.threshold = threshold
         self.release = release
         self.hold_s = hold_s
         self._armed = True
+        self._ready = False
         self._pinch_start: float | None = None
 
     def update(self, t: float, hands: Sequence[Hand]) -> bool:
+        if not hands:
+            return self._ready
         ratios = [pinch_ratio(hand) for hand in hands]
-        is_pinching = any(ratio < self.threshold for ratio in ratios)
-        if not is_pinching:
+        if any(ratio < self.threshold for ratio in ratios):
+            if self._pinch_start is None:
+                self._pinch_start = t
+        else:
             self._pinch_start = None
-        elif self._pinch_start is None:
-            self._pinch_start = t
+            self._ready = False
 
-        if ratios and all(ratio > self.release for ratio in ratios):
+        if all(ratio > self.release for ratio in ratios):
             self._armed = True
         if self._armed and self._pinch_start is not None and t - self._pinch_start >= self.hold_s:
             self._armed = False
-            return True
-        return False
+            self._ready = True
+        return self._ready
+
+    def consume(self) -> None:
+        self._ready = False

@@ -53,7 +53,7 @@ Dokumen ini adalah sumber kebenaran proyek. Kalau kode dan dokumen ini berbeda, 
 | Urutan cover | Warna selang-seling: c1, c2, c4, c8, c3, c5, c6, c7 | Hafidz (aturan) / Claude (urutan) |
 | Efek per cover | Lihat bagian 10 | Hafidz |
 | Sudut kotak | Titik tengah ujung jempol & ujung telunjuk tiap tangan | Claude |
-| Pinch | Tangan mana saja, ditahan ≥ 0,15 s, cooldown 1,0 s | Claude |
+| Pinch | Tangan mana saja, ditahan ≥ 0,10 s (diukur dari rekaman Hafidz), cooldown 1,0 s | Claude + Hafidz |
 | Tooling | `uv`, Python 3.12, `pytest`, `ruff` | Claude |
 | Bahasa | Dokumen Indonesia, kode & identifier Inggris | Claude |
 
@@ -236,9 +236,11 @@ Warna `#39FF14` (BGR `(20, 255, 57)`), tebal `max(2, round(frame_w / 640))` px, 
 ### 9.1 Pinch
 
 - `pinch_ratio(hand) = |L4 − L8| / |L0 − L9|`
-- `PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)` dengan `update(t, hands) -> bool`:
-  - Menyala sekali (True) ketika ada tangan dengan rasio < `threshold` selama ≥ `hold_s`.
-  - Tidak menyala lagi sebelum semua tangan dilepas (rasio > `release`). Ini hysteresis.
+- `PinchDetector(threshold=0.28, release=0.40, hold_s=0.10)` dengan `update(t, hands) -> bool` dan `consume()`:
+  - Pinch jadi **siap** (True) ketika ada tangan dengan rasio < `threshold` selama ≥ `hold_s`. `hold_s` 0,10 s karena pinch cepat yang disengaja berlangsung ±0,2 s, atau cuma 3 frame di webcam 15 fps. Glitch landmark selalu cuma 1 frame, jadi tetap tersaring.
+  - Status siap bertahan selama jari masih menempel, sampai `consume()` dipanggil saat stamp benar-benar terjadi. Jadi pinch tidak terbuang kalau kotak sedang tidak valid atau masih cooldown. Kalau jari dilepas sebelum stamp, pinch itu batal.
+  - Frame tanpa tangan tidak mengubah status, karena deteksi yang putus sesaat bukan berarti jari dilepas.
+  - Setelah dipakai, pinch berikutnya baru bisa siap kalau semua tangan dilepas dulu (rasio > `release`). Ini hysteresis, dan pinch panjang tetap dihitung 1 stamp.
 
 ### 9.2 Trigger
 
@@ -470,6 +472,7 @@ HUD hanya muncul di preview, tidak ikut terekam.
 - Kiri atas: `● REC 00:12` (merah, hanya saat merekam) · `TIMER 4.0s` / `PINCH` · `next 2.3s` / `pending` / `done` · `3/8` · `24 fps`.
 - Kiri bawah: daftar tombol, bisa disembunyikan dengan `H`.
 - Kanan atas (saat `D` aktif): waktu per tahap (hands, seg, face, render) dalam ms.
+- Penanda jari di tiap `anchor_point`: lingkaran putih kosong = jari terbuka, bulatan oranye = jari menempel (rasio < `pinch_threshold`). Penanda ini membantu melihat posisi jari walaupun tertutup cover.
 
 | Tombol | Aksi |
 |---|---|
@@ -500,7 +503,7 @@ interval_s = 4.0
 first_delay_s = 1.5
 pinch_threshold = 0.28
 pinch_release = 0.40
-pinch_hold_s = 0.15
+pinch_hold_s = 0.10
 pinch_cooldown_s = 1.0
 
 [box]

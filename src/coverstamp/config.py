@@ -27,7 +27,7 @@ class TriggerConfig:
     first_delay_s: float = 1.5
     pinch_threshold: float = 0.28
     pinch_release: float = 0.40
-    pinch_hold_s: float = 0.15
+    pinch_hold_s: float = 0.10
     pinch_cooldown_s: float = 1.0
 
 

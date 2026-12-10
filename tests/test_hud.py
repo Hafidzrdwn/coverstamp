@@ -44,3 +44,12 @@ def test_draw_hud_draws_something() -> None:
     draw_hud(img, HudState())
 
     assert np.any(img != 128)
+
+
+def test_draw_hud_draws_hand_markers() -> None:
+    img = np.zeros((720, 1280, 3), np.uint8)
+
+    draw_hud(img, HudState(show_help=False, markers=[(640.0, 360.0, True), (900.0, 500.0, False)]))
+
+    assert np.any(img[350:371, 630:651] != 0)
+    assert np.any(img[490:511, 890:911] != 0)

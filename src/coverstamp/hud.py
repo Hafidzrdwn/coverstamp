@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -16,6 +16,8 @@ WHITE = (235, 235, 235)
 GREY = (150, 150, 150)
 RED = (60, 60, 235)
 AMBER = (40, 190, 255)
+BLACK = (0, 0, 0)
+MARKER_RADIUS = 9
 
 HELP_LINES = (
     ("Spasi", "mulai/stop rekam"),
@@ -61,9 +63,11 @@ class HudState:
     fps: float = 0.0
     show_help: bool = True
     timings: dict[str, float] | None = None
+    markers: list[tuple[float, float, bool]] = field(default_factory=list)
 
 
 def draw_hud(img: np.ndarray, state: HudState) -> None:
+    _draw_hand_markers(img, state.markers)
     _draw_status_line(img, state)
     if state.show_help:
         _draw_help(img)
@@ -90,6 +94,16 @@ def _draw_status_line(img: np.ndarray, state: HudState) -> None:
             cv2.circle(img, (x - SEGMENT_GAP // 2, baseline_y - 6), 2, GREY, -1, cv2.LINE_AA)
         _put_text(img, text, (x, baseline_y), color)
         x += width + SEGMENT_GAP
+
+
+def _draw_hand_markers(img: np.ndarray, markers: list[tuple[float, float, bool]]) -> None:
+    for x, y, pinching in markers:
+        center = (round(x), round(y))
+        cv2.circle(img, center, MARKER_RADIUS + 2, BLACK, 2, cv2.LINE_AA)
+        if pinching:
+            cv2.circle(img, center, MARKER_RADIUS, AMBER, -1, cv2.LINE_AA)
+        else:
+            cv2.circle(img, center, MARKER_RADIUS, WHITE, 2, cv2.LINE_AA)
 
 
 def _status_segments(state: HudState) -> list[tuple[str, tuple[int, int, int]]]:

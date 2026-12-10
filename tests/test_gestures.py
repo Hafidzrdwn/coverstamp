@@ -109,50 +109,77 @@ def pinch_at(detector: PinchDetector, t: float, ratio: float) -> bool:
     return detector.update(t, [make_hand((640, 360), 120, pinch_ratio=ratio)])
 
 
-def test_pinch_held_too_short_does_not_fire() -> None:
-    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
-
-    fired = [pinch_at(detector, t, 0.2) for t in (0.0, 0.05, 0.10)]
-
-    assert fired == [False, False, False]
+def new_detector() -> PinchDetector:
+    return PinchDetector(threshold=0.28, release=0.40, hold_s=0.10)
 
 
-def test_pinch_fires_once_after_hold() -> None:
-    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
-    for t in (0.0, 0.05, 0.10):
-        pinch_at(detector, t, 0.2)
+def test_pinch_held_too_short_is_not_ready() -> None:
+    detector = new_detector()
 
-    assert pinch_at(detector, 0.16, 0.2) is True
-    assert pinch_at(detector, 0.30, 0.2) is False
-    assert pinch_at(detector, 0.60, 0.2) is False
+    assert [pinch_at(detector, t, 0.2) for t in (0.0, 0.05)] == [False, False]
 
 
-def test_pinch_needs_full_release_before_firing_again() -> None:
-    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
+def test_quick_pinch_of_three_frames_at_15_fps_is_ready() -> None:
+    detector = new_detector()
+
+    ready = [pinch_at(detector, i / 15, 0.2) for i in range(3)]
+
+    assert ready == [False, False, True]
+
+
+def test_single_frame_glitch_is_never_ready() -> None:
+    detector = new_detector()
+    ratios = [0.6, 0.6, 0.2, 0.6, 0.6, 0.2, 0.6]
+
+    assert not any(pinch_at(detector, i / 15, r) for i, r in enumerate(ratios))
+
+
+def test_ready_pinch_waits_until_consumed() -> None:
+    detector = new_detector()
     pinch_at(detector, 0.0, 0.2)
-    assert pinch_at(detector, 0.16, 0.2) is True
 
-    pinch_at(detector, 0.30, 0.35)
-    half_release = [pinch_at(detector, t, 0.2) for t in (0.40, 0.50, 0.60)]
+    assert pinch_at(detector, 0.10, 0.2) is True
+    assert pinch_at(detector, 0.50, 0.2) is True
+    detector.consume()
+    assert pinch_at(detector, 0.60, 0.2) is False
+    assert pinch_at(detector, 3.00, 0.2) is False
+
+
+def test_releasing_drops_an_unused_pinch() -> None:
+    detector = new_detector()
+    pinch_at(detector, 0.0, 0.2)
+    pinch_at(detector, 0.10, 0.2)
+
+    assert pinch_at(detector, 0.20, 0.6) is False
+
+
+def test_pinch_needs_full_release_before_next_one() -> None:
+    detector = new_detector()
+    pinch_at(detector, 0.0, 0.2)
+    pinch_at(detector, 0.10, 0.2)
+    detector.consume()
+
+    pinch_at(detector, 0.20, 0.35)
+    half_release = [pinch_at(detector, t, 0.2) for t in (0.30, 0.40, 0.50)]
     assert half_release == [False, False, False]
 
-    pinch_at(detector, 0.70, 0.45)
-    pinch_at(detector, 0.80, 0.2)
-    assert pinch_at(detector, 0.90, 0.2) is False
-    assert pinch_at(detector, 0.96, 0.2) is True
+    pinch_at(detector, 0.60, 0.45)
+    pinch_at(detector, 0.70, 0.2)
+    assert pinch_at(detector, 0.75, 0.2) is False
+    assert pinch_at(detector, 0.80, 0.2) is True
 
 
 def test_pinch_on_either_hand_counts() -> None:
-    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
+    detector = new_detector()
     open_hand = make_hand((300, 300), 120, pinch_ratio=0.6)
     pinched_hand = make_hand((900, 400), 120, pinch_ratio=0.2)
 
     detector.update(0.0, [open_hand, pinched_hand])
 
-    assert detector.update(0.16, [open_hand, pinched_hand]) is True
+    assert detector.update(0.10, [open_hand, pinched_hand]) is True
 
 
 def test_no_hands_never_fires() -> None:
-    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
+    detector = new_detector()
 
     assert [detector.update(t, []) for t in (0.0, 0.2, 0.4)] == [False, False, False]

@@ -10,7 +10,7 @@ import numpy as np
 from coverstamp.camera import FRAME_SIZE, CameraError, open_source, read_frame
 from coverstamp.config import AppConfig
 from coverstamp.geometry import Rect
-from coverstamp.gestures import Hand, PinchDetector, box_from_hands
+from coverstamp.gestures import Hand, PinchDetector, anchor_point, box_from_hands, pinch_ratio
 from coverstamp.hud import FpsMeter, HudState, draw_hud
 from coverstamp.recorder import Recorder, RecorderError, recording_path
 from coverstamp.render import box_thickness, draw_box, draw_placeholder
@@ -50,11 +50,13 @@ class LiveSession:
         self.pinch_trigger = PinchTrigger(cfg.trigger.pinch_cooldown_s)
         self.fresh_box: Rect | None = None
         self.shown_box: Rect | None = None
+        self.hands: list[Hand] = []
 
     def start(self, t: float) -> None:
         self.timer.start(t)
 
     def step(self, t: float, hands: Sequence[Hand], frame_w: int, frame_h: int) -> None:
+        self.hands = list(hands)
         raw_box = box_from_hands(
             hands, frame_w, frame_h, self.cfg.box.min_size_frac, self.cfg.box.min_aspect
         )
@@ -95,12 +97,20 @@ class LiveSession:
             done=self.stack.is_full,
             stamped=len(self.stack.items),
             total=len(self.stack.order),
+            markers=[self._marker(hand) for hand in self.hands],
         )
+
+    def _marker(self, hand: Hand) -> tuple[float, float, bool]:
+        x, y = anchor_point(hand)
+        return x, y, pinch_ratio(hand) < self.cfg.trigger.pinch_threshold
 
     def _should_stamp(self, t: float, pinched: bool) -> bool:
         if self.mode is TriggerMode.TIMER:
             return self.timer.should_stamp(t, box_valid=True)
-        return self.pinch_trigger.should_stamp(t, pinched, box_valid=True)
+        if self.pinch_trigger.should_stamp(t, pinched, box_valid=True):
+            self.pinch_detector.consume()
+            return True
+        return False
 
     def _stamp(self, rect: Rect, t: float) -> None:
         self.stack.stamp(rect, t)
