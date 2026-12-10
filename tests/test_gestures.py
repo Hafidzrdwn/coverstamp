@@ -2,7 +2,7 @@ import pytest
 from helpers import make_hand
 
 from coverstamp.geometry import Rect
-from coverstamp.gestures import anchor_point, box_from_hands, pinch_ratio
+from coverstamp.gestures import PinchDetector, anchor_point, box_from_hands, pinch_ratio
 
 
 def test_anchor_point_is_midpoint_of_thumb_and_index_tips() -> None:
@@ -103,3 +103,56 @@ def test_box_is_clipped_to_frame() -> None:
 
 def test_pinch_ratio_matches_synthetic_hand() -> None:
     assert pinch_ratio(make_hand((640, 360), 120, pinch_ratio=0.2)) == pytest.approx(0.2, abs=1e-3)
+
+
+def pinch_at(detector: PinchDetector, t: float, ratio: float) -> bool:
+    return detector.update(t, [make_hand((640, 360), 120, pinch_ratio=ratio)])
+
+
+def test_pinch_held_too_short_does_not_fire() -> None:
+    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
+
+    fired = [pinch_at(detector, t, 0.2) for t in (0.0, 0.05, 0.10)]
+
+    assert fired == [False, False, False]
+
+
+def test_pinch_fires_once_after_hold() -> None:
+    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
+    for t in (0.0, 0.05, 0.10):
+        pinch_at(detector, t, 0.2)
+
+    assert pinch_at(detector, 0.16, 0.2) is True
+    assert pinch_at(detector, 0.30, 0.2) is False
+    assert pinch_at(detector, 0.60, 0.2) is False
+
+
+def test_pinch_needs_full_release_before_firing_again() -> None:
+    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
+    pinch_at(detector, 0.0, 0.2)
+    assert pinch_at(detector, 0.16, 0.2) is True
+
+    pinch_at(detector, 0.30, 0.35)
+    half_release = [pinch_at(detector, t, 0.2) for t in (0.40, 0.50, 0.60)]
+    assert half_release == [False, False, False]
+
+    pinch_at(detector, 0.70, 0.45)
+    pinch_at(detector, 0.80, 0.2)
+    assert pinch_at(detector, 0.90, 0.2) is False
+    assert pinch_at(detector, 0.96, 0.2) is True
+
+
+def test_pinch_on_either_hand_counts() -> None:
+    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
+    open_hand = make_hand((300, 300), 120, pinch_ratio=0.6)
+    pinched_hand = make_hand((900, 400), 120, pinch_ratio=0.2)
+
+    detector.update(0.0, [open_hand, pinched_hand])
+
+    assert detector.update(0.16, [open_hand, pinched_hand]) is True
+
+
+def test_no_hands_never_fires() -> None:
+    detector = PinchDetector(threshold=0.28, release=0.40, hold_s=0.15)
+
+    assert [detector.update(t, []) for t in (0.0, 0.2, 0.4)] == [False, False, False]

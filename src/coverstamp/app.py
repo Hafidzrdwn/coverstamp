@@ -1,24 +1,114 @@
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from coverstamp.camera import CameraError, open_source, read_frame
 from coverstamp.config import AppConfig
-from coverstamp.gestures import box_from_hands
+from coverstamp.geometry import Rect
+from coverstamp.gestures import Hand, PinchDetector, box_from_hands
 from coverstamp.hud import FpsMeter, HudState, draw_hud
-from coverstamp.render import box_thickness, draw_box
+from coverstamp.render import box_thickness, draw_box, draw_placeholder
 from coverstamp.smoothing import BoxHold, BoxSmoother
+from coverstamp.stack import CoverStack
 from coverstamp.tracking.clock import MonotonicMs
 from coverstamp.tracking.hands import HandTracker
 from coverstamp.tracking.models import MODELS_DIR, ModelMissingError, require_model
+from coverstamp.triggers import PinchTrigger, TimerTrigger, TriggerMode
 
 WINDOW_NAME = "coverstamp"
 KEY_ESC = 27
 QUIT_KEYS = {ord("q"), ord("Q"), KEY_ESC}
 FULLSCREEN_KEYS = {ord("f"), ord("F")}
 HELP_KEYS = {ord("h"), ord("H")}
+MODE_KEYS = {ord("m"), ord("M")}
+RESET_KEYS = {ord("r"), ord("R")}
+MANUAL_STAMP_KEYS = {ord("t"), ord("T")}
+MANUAL_STAMP_FRAC = 0.6
+
+
+class LiveSession:
+    def __init__(self, cfg: AppConfig) -> None:
+        self.cfg = cfg
+        self.mode = TriggerMode(cfg.trigger.mode)
+        self.recording = False
+        self.stack = CoverStack(cfg.covers.order)
+        self.box_smoother = BoxSmoother(
+            cfg.box.one_euro_min_cutoff, cfg.box.one_euro_beta, cfg.box.lost_reset_s
+        )
+        self.box_hold = BoxHold(cfg.box.lost_reset_s)
+        self.pinch_detector = PinchDetector(
+            cfg.trigger.pinch_threshold, cfg.trigger.pinch_release, cfg.trigger.pinch_hold_s
+        )
+        self.timer = TimerTrigger(cfg.trigger.interval_s, cfg.trigger.first_delay_s)
+        self.pinch_trigger = PinchTrigger(cfg.trigger.pinch_cooldown_s)
+        self.fresh_box: Rect | None = None
+        self.shown_box: Rect | None = None
+
+    def start(self, t: float) -> None:
+        self.timer.start(t)
+
+    def step(self, t: float, hands: Sequence[Hand], frame_w: int, frame_h: int) -> None:
+        raw_box = box_from_hands(
+            hands, frame_w, frame_h, self.cfg.box.min_size_frac, self.cfg.box.min_aspect
+        )
+        self.fresh_box = self.box_smoother.update(t, raw_box)
+        self.shown_box = self.box_hold.update(t, self.fresh_box)
+        pinched = self.pinch_detector.update(t, hands)
+        if self.fresh_box is not None and self._should_stamp(t, pinched):
+            self._stamp(self.fresh_box, t)
+
+    def draw(self, img: np.ndarray) -> None:
+        for cover in self.stack.items:
+            draw_placeholder(img, cover.rect, cover.cover_id)
+        if self.shown_box is not None:
+            draw_box(img, self.shown_box, self.cfg.box.color, box_thickness(img.shape[1]))
+
+    def toggle_mode(self, t: float) -> None:
+        if self.recording:
+            return
+        self.mode = TriggerMode.PINCH if self.mode is TriggerMode.TIMER else TriggerMode.TIMER
+        self._restart_timer(t)
+
+    def reset(self, t: float) -> None:
+        self.stack.reset()
+        self._restart_timer(t)
+
+    def manual_stamp(self, t: float, frame_w: int, frame_h: int) -> None:
+        rect = self.fresh_box or _center_rect(frame_w, frame_h, MANUAL_STAMP_FRAC)
+        self._stamp(rect, t)
+
+    def hud_state(self, t: float) -> HudState:
+        next_in = self.timer.time_to_next(t) if self.mode is TriggerMode.TIMER else None
+        return HudState(
+            recording=self.recording,
+            mode=self.mode.value,
+            interval_s=self.cfg.trigger.interval_s,
+            next_in=next_in,
+            pending=next_in == 0.0,
+            done=self.stack.is_full,
+            stamped=len(self.stack.items),
+            total=len(self.stack.order),
+        )
+
+    def _should_stamp(self, t: float, pinched: bool) -> bool:
+        if self.mode is TriggerMode.TIMER:
+            return self.timer.should_stamp(t, box_valid=True)
+        return self.pinch_trigger.should_stamp(t, pinched, box_valid=True)
+
+    def _stamp(self, rect: Rect, t: float) -> None:
+        self.stack.stamp(rect, t)
+        if self.stack.is_full:
+            self.timer.stop()
+
+    def _restart_timer(self, t: float) -> None:
+        if self.stack.is_full:
+            self.timer.stop()
+        else:
+            self.timer.start(t)
 
 
 def run_app(cfg: AppConfig, source: Path | None) -> int:
@@ -33,23 +123,17 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
     hand_model = require_model(MODELS_DIR, "hand_landmarker.task")
     capture = open_source(cfg.camera, source)
     hand_tracker = HandTracker(hand_model)
-    box_smoother = BoxSmoother(
-        cfg.box.one_euro_min_cutoff, cfg.box.one_euro_beta, cfg.box.lost_reset_s
-    )
-    box_hold = BoxHold(cfg.box.lost_reset_s)
     clock = MonotonicMs()
     is_file = source is not None
     frame_interval = _file_frame_interval(capture) if is_file else 0.0
-    hud = HudState(
-        mode=cfg.trigger.mode,
-        interval_s=cfg.trigger.interval_s,
-        total=len(cfg.covers.order),
-    )
+    session = LiveSession(cfg)
     fps_meter = FpsMeter()
+    show_help = True
     fullscreen = False
     cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(WINDOW_NAME, cfg.camera.width, cfg.camera.height)
     start = time.perf_counter()
+    session.start(0.0)
     try:
         while True:
             frame_start = time.perf_counter()
@@ -65,17 +149,14 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
             t = frame_start - start
             frame_h, frame_w = frame.shape[:2]
             hands = hand_tracker.detect(frame, clock.next(t))
-            raw_box = box_from_hands(
-                hands, frame_w, frame_h, cfg.box.min_size_frac, cfg.box.min_aspect
-            )
-            box = box_smoother.update(t, raw_box)
-            shown_box = box_hold.update(t, box)
+            session.step(t, hands, frame_w, frame_h)
 
             output = frame
-            if shown_box is not None:
-                draw_box(output, shown_box, cfg.box.color, box_thickness(frame_w))
+            session.draw(output)
 
+            hud = session.hud_state(t)
             hud.fps = fps_meter.tick(t)
+            hud.show_help = show_help
             preview = output.copy()
             draw_hud(preview, hud)
             cv2.imshow(WINDOW_NAME, preview)
@@ -87,11 +168,22 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
                 fullscreen = not fullscreen
                 _set_fullscreen(fullscreen)
             elif key in HELP_KEYS:
-                hud.show_help = not hud.show_help
+                show_help = not show_help
+            elif key in MODE_KEYS:
+                session.toggle_mode(t)
+            elif key in RESET_KEYS:
+                session.reset(t)
+            elif key in MANUAL_STAMP_KEYS:
+                session.manual_stamp(t, frame_w, frame_h)
     finally:
         hand_tracker.close()
         capture.release()
         cv2.destroyAllWindows()
+
+
+def _center_rect(frame_w: int, frame_h: int, frac: float) -> Rect:
+    w, h = round(frame_w * frac), round(frame_h * frac)
+    return Rect((frame_w - w) // 2, (frame_h - h) // 2, w, h)
 
 
 def _file_frame_interval(capture: cv2.VideoCapture) -> float:
