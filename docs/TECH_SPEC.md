@@ -534,7 +534,7 @@ face_every = 1            # jalankan face tracker tiap N frame
 | `selfie_segmenter_landscape.tflite` | orang (live, default) |
 | `selfie_multiclass_256x256.tflite` | orang (prepare, dan live kalau `seg_model = "multiclass"`) |
 
-URL resmi ada di halaman MediaPipe Solutions (ai.google.dev/edge/mediapipe), dengan pola `https://storage.googleapis.com/mediapipe-models/<task>/<model>/<float16|float32>/latest/<file>`. **Agent wajib memverifikasi URL** dari dokumentasi resmi sebelum menuliskannya ke kode, lalu menguji downloadnya. Kalau model tidak ada saat `run` atau `prepare`, tampilkan pesan "jalankan `uv run coverstamp download-models`".
+URL resmi ada di halaman MediaPipe Solutions (ai.google.dev/edge/mediapipe). Per Desember 2026 halaman itu menautkan ke Hugging Face dengan pola `https://huggingface.co/litert-community/<repo>/resolve/main/<file>` (pola lama `storage.googleapis.com/mediapipe-models/...` masih aktif dengan isi file yang sama, tapi tidak dipakai). Daftar URL-nya ada di `tracking/models.py`. **Agent wajib memverifikasi URL** dari dokumentasi resmi sebelum menuliskannya ke kode, lalu menguji downloadnya. Kalau model tidak ada saat `run` atau `prepare`, tampilkan pesan "jalankan `uv run coverstamp download-models`".
 
 Semua tracker live memakai `RunningMode.VIDEO`. `PersonSegmenter` menghaluskan mask antar frame: `mask = 0.6·baru + 0.4·sebelumnya`. Cara membaca mask orang: cek jumlah confidence mask dari model. Kalau 1, itu probabilitas orang. Kalau ≥ 2, indeks 0 adalah background, jadi `person = 1 − mask[0]`.
 
