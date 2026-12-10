@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+models/
+assets/covers/*
+!assets/covers/README.md
+assets/cache/
+samples/
+output/

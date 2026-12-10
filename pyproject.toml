@@ -1,0 +1,38 @@
+[project]
+name = "coverstamp"
+version = "0.1.0"
+description = "Stamp album covers into a hand-made box on a live webcam feed and record it."
+readme = "AGENTS.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "imageio-ffmpeg",
+    "mediapipe",
+    "numpy",
+    "opencv-python",
+]
+
+[project.scripts]
+coverstamp = "coverstamp.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/coverstamp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]

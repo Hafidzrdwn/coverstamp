@@ -1,0 +1,38 @@
+[camera]
+index = 0
+width = 1280
+height = 720
+fps = 30
+mirror = true
+
+[trigger]
+mode = "timer"            # "timer" atau "pinch"
+interval_s = 4.0
+first_delay_s = 1.5
+pinch_threshold = 0.28
+pinch_release = 0.40
+pinch_hold_s = 0.15
+pinch_cooldown_s = 1.0
+
+[box]
+min_size_frac = 0.06
+color = "#39FF14"
+one_euro_min_cutoff = 1.0
+one_euro_beta = 0.01
+lost_reset_s = 0.3
+
+[covers]
+order = ["c1", "c2", "c4", "c8", "c3", "c5", "c6", "c7"]
+
+[transition]
+kind = "hardcut"          # "hardcut", "punch", atau "flash"
+
+[output]
+dir = "output"
+fps = 30
+crf = 18
+preset = "veryfast"
+
+[perf]
+seg_model = "landscape"   # "landscape" (cepat) atau "multiclass" (lebih halus)
+face_every = 1            # jalankan face tracker tiap N frame
