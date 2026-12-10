@@ -2,9 +2,12 @@ import argparse
 import sys
 from pathlib import Path
 
+from coverstamp.app import run_app
+from coverstamp.config import ConfigError, load_config
 from coverstamp.tracking.models import ModelDownloadError, download_models
 
 MODELS_DIR = Path("models")
+DEFAULT_CONFIG = Path("config.toml")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -16,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = commands.add_parser("run", help="jalankan aplikasi live (webcam atau file video)")
     run.add_argument("--source", type=Path, help="file video pengganti webcam")
-    run.add_argument("--config", type=Path, default=Path("config.toml"), help="file config")
+    run.add_argument("--config", type=Path, help="file config (default: config.toml)")
 
     commands.add_parser("prepare", help="siapkan aset cover ke assets/cache/")
 
@@ -32,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     match args.command:
         case "run":
-            return _not_implemented(2)
+            return _run(args.source, args.config)
         case "prepare":
             return _not_implemented(6)
         case "preview":
@@ -40,6 +43,17 @@ def main(argv: list[str] | None = None) -> int:
         case "download-models":
             return _download_models()
     return 1
+
+
+def _run(source: Path | None, config_path: Path | None) -> int:
+    if config_path is None and DEFAULT_CONFIG.is_file():
+        config_path = DEFAULT_CONFIG
+    try:
+        cfg = load_config(config_path)
+    except ConfigError as error:
+        print(error, file=sys.stderr)
+        return 1
+    return run_app(cfg, source)
 
 
 def _not_implemented(phase: int) -> int:
