@@ -430,9 +430,11 @@ Hasil tes di c2: latar gradasi biru terisi mulus, asal mask artisnya cukup lebar
 | File | Isi | Kapan dipakai |
 |---|---|---|
 | `overrides/{id}_erase.png` | Mask hitam-putih seukuran cover, putih = area artis | Mask otomatis kurang pas |
-| `overrides/{id}_plate.png` | Plate jadi, seukuran cover | Hasil fill jelek, edit manual (misal Photopea) |
+| `overrides/{id}_plate.png` | Plate jadi, seukuran cover | Hasil fill jelek, edit manual (misal Photopea atau AI image editor) |
 | `overrides/c3_stickers_mask.png` | Mask putih = stiker | Hasil draft stiker belum bersih |
 | `overrides/c4_{eye_strip,banana,heart}_mask.png` | Mask elemen seukuran cover | Potongan elemen kurang rapi |
+
+Override boleh beda ukuran asal perbandingan sisinya sama dengan cover (toleransi 2%). `prepare` mengubah ukurannya otomatis (Lanczos). Kalau perbandingannya beda, `prepare` berhenti dengan pesan yang menyebut nama file-nya. File di `overrides/` tidak pernah ditimpa.
 
 ### 11.4 Stiker c3
 

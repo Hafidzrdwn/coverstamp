@@ -20,6 +20,8 @@ SEGMENT_MODEL = "selfie_segmenter_landscape.tflite"
 ARTIST_THRESHOLD = 0.3
 ARTIST_DILATE_FRAC = 0.03
 PLATE_BLUR_SIGMA = 6.0
+# AI-edited overrides come back at the model's own resolution, usually still the cover's shape.
+OVERRIDE_ASPECT_TOLERANCE = 0.02
 PLATE_SEAM_SIGMA = 2.0
 SILHOUETTE_PERCENTILE = 2.0
 TRAIL_BRIGHTEN = 1.2
@@ -163,14 +165,20 @@ def _read_override(path: Path, shape: tuple[int, int], flags: int) -> np.ndarray
     image = cv2.imread(str(path), flags)
     if image is None:
         raise PrepareError(f"File override '{path}' tidak bisa dibaca. Simpan ulang sebagai PNG.")
-    if image.shape[:2] != shape:
-        height, width = shape
+    height, width = shape
+    found_height, found_width = image.shape[:2]
+    if (
+        abs(found_width / found_height - width / height)
+        > OVERRIDE_ASPECT_TOLERANCE * width / height
+    ):
         raise PrepareError(
-            f"Ukuran '{path.name}' harus {width}×{height} piksel (sama dengan cover-nya), "
-            f"tapi ukurannya {image.shape[1]}×{image.shape[0]}. Export ulang di ukuran asli."
+            f"Perbandingan sisi '{path.name}' ({found_width}×{found_height}) harus sama dengan "
+            f"cover-nya ({width}×{height}). Potong atau export ulang dengan bentuk yang sama."
         )
     print(f"  pakai override {path.name}")
-    return image
+    if (found_height, found_width) == shape:
+        return image
+    return cv2.resize(image, (width, height), interpolation=cv2.INTER_LANCZOS4)
 
 
 def _artist_mask(
