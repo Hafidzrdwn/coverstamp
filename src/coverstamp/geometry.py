@@ -35,3 +35,41 @@ class Rect:
 def rect_from_corners(x0: float, y0: float, x1: float, y1: float) -> Rect:
     left, top = round(x0), round(y0)
     return Rect(left, top, round(x1) - left, round(y1) - top)
+
+
+def pad_box(
+    box: tuple[float, float, float, float], pad: float = 0.006
+) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = box
+    return max(0.0, x0 - pad), max(0.0, y0 - pad), min(1.0, x1 + pad), min(1.0, y1 + pad)
+
+
+def cover_fit(src_w: int, src_h: int, dst_w: int, dst_h: int) -> Rect:
+    scale = min(src_w / dst_w, src_h / dst_h)
+    crop_w, crop_h = round(dst_w * scale), round(dst_h * scale)
+    return Rect((src_w - crop_w) // 2, (src_h - crop_h) // 2, crop_w, crop_h)
+
+
+def overlay_rect(
+    box: tuple[float, float, float, float],
+    cover_size: tuple[int, int],
+    display_size: tuple[int, int],
+) -> Rect:
+    x0, y0, x1, y1 = box
+    cover_w, cover_h = cover_size
+    display_w, display_h = display_size
+    scale = min(display_w / cover_w, display_h / cover_h)
+    w = (x1 - x0) * cover_w * scale
+    h = (y1 - y0) * cover_h * scale
+    x = _anchored_start(x0, x1, display_w, w)
+    y = _anchored_start(y0, y1, display_h, h)
+    return Rect(round(x), round(y), round(w), round(h))
+
+
+def _anchored_start(start: float, end: float, display_len: int, size: float) -> float:
+    center = (start + end) / 2
+    if center < 0.4:
+        return start * display_len
+    if center > 0.6:
+        return end * display_len - size
+    return center * display_len - size / 2

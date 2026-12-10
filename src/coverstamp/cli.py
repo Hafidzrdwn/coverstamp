@@ -4,9 +4,17 @@ from pathlib import Path
 
 from coverstamp.app import run_app
 from coverstamp.config import ConfigError, load_config
-from coverstamp.tracking.models import MODELS_DIR, ModelDownloadError, download_models
+from coverstamp.covers.prepare import CoverFileError, PrepareError, prepare_all
+from coverstamp.tracking.models import (
+    MODELS_DIR,
+    ModelDownloadError,
+    ModelMissingError,
+    download_models,
+)
 
 DEFAULT_CONFIG = Path("config.toml")
+COVERS_DIR = Path("assets") / "covers"
+CACHE_DIR = Path("assets") / "cache"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -36,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         case "run":
             return _run(args.source, args.config)
         case "prepare":
-            return _not_implemented(6)
+            return _prepare()
         case "preview":
             return _not_implemented(7)
         case "download-models":
@@ -53,6 +61,15 @@ def _run(source: Path | None, config_path: Path | None) -> int:
         print(error, file=sys.stderr)
         return 1
     return run_app(cfg, source)
+
+
+def _prepare() -> int:
+    try:
+        prepare_all(COVERS_DIR, CACHE_DIR, MODELS_DIR)
+    except (CoverFileError, PrepareError, ModelMissingError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
 
 
 def _not_implemented(phase: int) -> int:

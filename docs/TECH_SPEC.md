@@ -266,7 +266,7 @@ Warna `#39FF14` (BGR `(20, 255, 57)`), tebal `max(2, round(frame_w / 640))` px, 
 
 ### 10.1 File
 
-Taruh di `assets/covers/` dengan nama berikut.
+Taruh di `assets/covers/` dengan nama berikut. Untuk file `.jpg`, akhiran `.jpeg` juga diterima (misal `c2.jpeg`). Kalau keduanya ada, `.jpg` yang dipakai.
 
 | ID | Nama file | File asli dari Hafidz | Ukuran | Deskripsi singkat |
 |---|---|---|---|---|
@@ -382,7 +382,8 @@ Dijalankan sekali, dan diulang tiap kali gambar atau override berubah. Hasilnya 
 ### 11.1 Langkah per cover
 
 1. Load gambar. Kalau file tidak ada, tampilkan daftar nama file yang diharapkan (tabel 10.1) lalu berhenti.
-2. **Mask artis**: segmentasi cover pakai `selfie_multiclass_256x256` (mode IMAGE, `person = 1 − confidence_mask[0]`), threshold 0.3, di-dilate 3% sisi gambar. Kalau ada `overrides/{id}_erase.png` (putih = hapus), pakai file itu.
+2. **Mask artis**: segmentasi cover pakai `selfie_segmenter_landscape` (mode IMAGE, 1 confidence mask = probabilitas orang), threshold 0.3, di-dilate 3% sisi gambar. Cover bisa memakai nilai sendiri lewat `params["artist_dilate_frac"]`; c2 memakai 6% karena pinggiran blur siluetnya lebar. Kalau ada `overrides/{id}_erase.png` (putih = hapus), pakai file itu.
+   - Kenapa bukan `selfie_multiclass_256x256`: di tes nyata, multiclass menandai langit malam c7 sebagai orang dan bolong di kepala c2, sedangkan landscape bersih di c7, jauh lebih baik di c2, dan setara di cover lain.
 3. **Mask isi ulang** = mask artis ∪ semua region `keep` (plus padding). Tujuannya supaya label dan judul juga hilang dari plate, karena keduanya ditempel ulang sebagai overlay.
 4. **Plate**:
    - mode `fill`: `normalized_fill`, lalu blur σ 6 px hanya di area yang diisi, lalu grain yang levelnya sama dengan grain cover asli di area itu.
@@ -539,8 +540,8 @@ face_every = 1            # jalankan face tracker tiap N frame
 |---|---|
 | `hand_landmarker.task` | tangan (live) |
 | `face_landmarker.task` | wajah (live + prepare) |
-| `selfie_segmenter_landscape.tflite` | orang (live, default) |
-| `selfie_multiclass_256x256.tflite` | orang (prepare, dan live kalau `seg_model = "multiclass"`) |
+| `selfie_segmenter_landscape.tflite` | orang (live default, dan prepare) |
+| `selfie_multiclass_256x256.tflite` | orang (live kalau `seg_model = "multiclass"`) |
 
 URL resmi ada di halaman MediaPipe Solutions (ai.google.dev/edge/mediapipe). Per Desember 2026 halaman itu menautkan ke Hugging Face dengan pola `https://huggingface.co/litert-community/<repo>/resolve/main/<file>` (pola lama `storage.googleapis.com/mediapipe-models/...` masih aktif dengan isi file yang sama, tapi tidak dipakai). Daftar URL-nya ada di `tracking/models.py`. **Agent wajib memverifikasi URL** dari dokumentasi resmi sebelum menuliskannya ke kode, lalu menguji downloadnya. Kalau model tidak ada saat `run` atau `prepare`, tampilkan pesan "jalankan `uv run coverstamp download-models`".
 
