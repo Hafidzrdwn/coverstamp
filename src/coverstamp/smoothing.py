@@ -49,6 +49,22 @@ class BoxSmoother:
         return rect_from_corners(x0, y0, x1, y1)
 
 
+class BoxHold:
+    def __init__(self, hold_s: float) -> None:
+        self.hold_s = hold_s
+        self._last_rect: Rect | None = None
+        self._last_t = 0.0
+
+    def update(self, t: float, rect: Rect | None) -> Rect | None:
+        if rect is not None:
+            self._last_rect, self._last_t = rect, t
+            return rect
+        if self._last_rect is not None and t - self._last_t <= self.hold_s:
+            return self._last_rect
+        self._last_rect = None
+        return None
+
+
 def _alpha(cutoff: float, dt: float) -> float:
     tau = 1.0 / (2 * math.pi * cutoff)
     return 1.0 / (1.0 + tau / dt)

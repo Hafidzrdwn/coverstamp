@@ -9,7 +9,7 @@ from coverstamp.config import AppConfig
 from coverstamp.gestures import box_from_hands
 from coverstamp.hud import FpsMeter, HudState, draw_hud
 from coverstamp.render import box_thickness, draw_box
-from coverstamp.smoothing import BoxSmoother
+from coverstamp.smoothing import BoxHold, BoxSmoother
 from coverstamp.tracking.clock import MonotonicMs
 from coverstamp.tracking.hands import HandTracker
 from coverstamp.tracking.models import MODELS_DIR, ModelMissingError, require_model
@@ -36,6 +36,7 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
     box_smoother = BoxSmoother(
         cfg.box.one_euro_min_cutoff, cfg.box.one_euro_beta, cfg.box.lost_reset_s
     )
+    box_hold = BoxHold(cfg.box.lost_reset_s)
     clock = MonotonicMs()
     is_file = source is not None
     frame_interval = _file_frame_interval(capture) if is_file else 0.0
@@ -64,12 +65,15 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
             t = frame_start - start
             frame_h, frame_w = frame.shape[:2]
             hands = hand_tracker.detect(frame, clock.next(t))
-            raw_box = box_from_hands(hands, frame_w, frame_h, cfg.box.min_size_frac)
+            raw_box = box_from_hands(
+                hands, frame_w, frame_h, cfg.box.min_size_frac, cfg.box.min_aspect
+            )
             box = box_smoother.update(t, raw_box)
+            shown_box = box_hold.update(t, box)
 
             output = frame
-            if box is not None:
-                draw_box(output, box, cfg.box.color, box_thickness(frame_w))
+            if shown_box is not None:
+                draw_box(output, shown_box, cfg.box.color, box_thickness(frame_w))
 
             hud.fps = fps_meter.tick(t)
             preview = output.copy()

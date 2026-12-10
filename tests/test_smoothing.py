@@ -1,5 +1,5 @@
 from coverstamp.geometry import Rect
-from coverstamp.smoothing import BoxSmoother, OneEuroFilter
+from coverstamp.smoothing import BoxHold, BoxSmoother, OneEuroFilter
 
 DT = 1 / 30
 
@@ -62,3 +62,37 @@ def test_box_smoother_keeps_smoothing_after_short_loss() -> None:
     new_rect = Rect(700, 300, 300, 250)
 
     assert smoother.update(11 * DT, new_rect) != new_rect
+
+
+def test_box_hold_passes_fresh_rect_through() -> None:
+    rect = Rect(100, 100, 300, 200)
+
+    assert BoxHold(0.3).update(0.0, rect) == rect
+
+
+def test_box_hold_starts_empty() -> None:
+    assert BoxHold(0.3).update(0.0, None) is None
+
+
+def test_box_hold_keeps_last_rect_during_short_loss() -> None:
+    hold = BoxHold(0.3)
+    rect = Rect(100, 100, 300, 200)
+    hold.update(1.0, rect)
+
+    assert hold.update(1.25, None) == rect
+
+
+def test_box_hold_drops_rect_after_hold_time() -> None:
+    hold = BoxHold(0.3)
+    hold.update(1.0, Rect(100, 100, 300, 200))
+
+    assert hold.update(1.35, None) is None
+
+
+def test_box_hold_restarts_from_latest_fresh_rect() -> None:
+    hold = BoxHold(0.3)
+    hold.update(1.0, Rect(100, 100, 300, 200))
+    newer = Rect(200, 150, 300, 200)
+    hold.update(1.2, newer)
+
+    assert hold.update(1.45, None) == newer

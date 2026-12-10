@@ -16,6 +16,7 @@ pinch_cooldown_s = 1.0
 
 [box]
 min_size_frac = 0.06
+min_aspect = 0.5          # sisi pendek kotak minimal 0.5 × sisi panjang (0 = mati)
 color = "#39FF14"
 one_euro_min_cutoff = 1.0
 one_euro_beta = 0.01

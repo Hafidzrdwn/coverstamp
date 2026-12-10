@@ -34,6 +34,7 @@ class TriggerConfig:
 @dataclass
 class BoxConfig:
     min_size_frac: float = 0.06
+    min_aspect: float = 0.5
     color: str = "#39FF14"
     one_euro_min_cutoff: float = 1.0
     one_euro_beta: float = 0.01

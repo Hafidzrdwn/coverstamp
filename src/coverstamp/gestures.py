@@ -31,16 +31,30 @@ def pinch_ratio(hand: Hand) -> float:
 
 
 def box_from_hands(
-    hands: Sequence[Hand], frame_w: int, frame_h: int, min_size_frac: float = 0.06
+    hands: Sequence[Hand],
+    frame_w: int,
+    frame_h: int,
+    min_size_frac: float = 0.06,
+    min_aspect: float = 0.5,
 ) -> Rect | None:
     if len(hands) < 2:
         return None
     best_two = sorted(hands, key=lambda hand: hand.score, reverse=True)[:2]
     (ax, ay), (bx, by) = (anchor_point(hand) for hand in best_two)
-    rect = rect_from_corners(min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
-    rect = rect.clip(frame_w, frame_h)
+    corners = _stretch_to_min_aspect(min(ax, bx), min(ay, by), max(ax, bx), max(ay, by), min_aspect)
+    rect = rect_from_corners(*corners).clip(frame_w, frame_h)
     if rect is None:
         return None
     if rect.w < min_size_frac * frame_w or rect.h < min_size_frac * frame_h:
         return None
     return rect
+
+
+def _stretch_to_min_aspect(
+    x0: float, y0: float, x1: float, y1: float, min_aspect: float
+) -> tuple[float, float, float, float]:
+    width, height = x1 - x0, y1 - y0
+    half_w = max(width, min_aspect * height) / 2
+    half_h = max(height, min_aspect * width) / 2
+    center_x, center_y = (x0 + x1) / 2, (y0 + y1) / 2
+    return center_x - half_w, center_y - half_h, center_x + half_w, center_y + half_h

@@ -30,7 +30,7 @@ uv run coverstamp run [--source samples/me.mp4] [--config config.toml]
 | `config.py` | `AppConfig` + loader `config.toml` |
 | `camera.py` | buka kamera Windows (DSHOW → MSMF) atau file video |
 | `geometry.py` | `Rect`, `pad_box`, `cover_fit`, `overlay_rect` |
-| `smoothing.py` | `OneEuroFilter`, `BoxSmoother` |
+| `smoothing.py` | `OneEuroFilter`, `BoxSmoother`, `BoxHold` |
 | `gestures.py` | `Hand`, `anchor_point`, `pinch_ratio`, `box_from_hands`, `PinchDetector` |
 | `triggers.py` | `TriggerMode`, `TimerTrigger`, `PinchTrigger` |
 | `stack.py` | `StampedCover`, `CoverStack` |

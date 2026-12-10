@@ -43,16 +43,46 @@ def test_no_hands_gives_none() -> None:
     assert box_from_hands([], 1280, 720) is None
 
 
-def test_narrow_box_gives_none() -> None:
-    hands = [make_hand((600, 200), 100), make_hand((640, 500), 100)]
+def test_hands_40px_apart_give_none() -> None:
+    hands = [make_hand((600, 300), 100), make_hand((640, 300), 100)]
 
     assert box_from_hands(hands, 1280, 720) is None
 
 
-def test_flat_box_gives_none() -> None:
+def test_touching_fingertips_give_none() -> None:
+    hands = [make_hand((600, 300), 100), make_hand((637, 304), 100)]
+
+    assert box_from_hands(hands, 1280, 720) is None
+
+
+def test_flat_box_is_stretched_to_min_aspect() -> None:
     hands = [make_hand((300, 300), 100), make_hand((900, 330), 100)]
 
-    assert box_from_hands(hands, 1280, 720) is None
+    assert box_from_hands(hands, 1280, 720, min_aspect=0.5) == Rect(300, 165, 600, 300)
+
+
+def test_side_by_side_hands_give_a_box() -> None:
+    hands = [make_hand((300, 360), 100), make_hand((900, 360), 100)]
+
+    assert box_from_hands(hands, 1280, 720) == Rect(300, 210, 600, 300)
+
+
+def test_tall_box_is_widened_to_min_aspect() -> None:
+    hands = [make_hand((600, 200), 100), make_hand((640, 600), 100)]
+
+    assert box_from_hands(hands, 1280, 720, min_aspect=0.5) == Rect(520, 200, 200, 400)
+
+
+def test_stretched_box_is_clipped_to_frame() -> None:
+    hands = [make_hand((100, 20), 100), make_hand((900, 40), 100)]
+
+    assert box_from_hands(hands, 1280, 720, min_aspect=0.5) == Rect(100, 0, 800, 230)
+
+
+def test_zero_min_aspect_keeps_flat_box_rejected() -> None:
+    hands = [make_hand((300, 300), 100), make_hand((900, 330), 100)]
+
+    assert box_from_hands(hands, 1280, 720, min_aspect=0.0) is None
 
 
 def test_three_hands_use_two_highest_scores() -> None:

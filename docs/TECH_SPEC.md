@@ -213,15 +213,19 @@ Overlay ditempel oleh `Renderer`, bukan oleh look. Jadi tiap look cukup menghasi
 
 - `Hand` (dataclass): `landmarks: np.ndarray` bentuk (21, 2) dalam piksel frame; `score: float`.
 - `anchor_point(hand) -> tuple[float, float]`: titik tengah landmark 4 (ujung jempol) dan 8 (ujung telunjuk).
-- `box_from_hands(hands, frame_w, frame_h, min_size_frac=0.06) -> Rect | None`
+- `box_from_hands(hands, frame_w, frame_h, min_size_frac=0.06, min_aspect=0.5) -> Rect | None`
   - Butuh minimal 2 tangan. Ambil 2 dengan `score` tertinggi.
   - Sudut = `anchor_point` masing-masing. Rect = min/max x dan y, jadi tangan menyilang tetap valid.
-  - Hasilnya di-clip ke frame. Kalau lebar < `min_size_frac × frame_w` **atau** tinggi < `min_size_frac × frame_h`, kembalikan `None`.
+  - Kalau rect terlalu pipih atau terlalu ramping, sisi pendeknya dipanjangkan dari titik tengah sampai minimal `min_aspect × sisi panjang`. Jadi dua tangan yang sejajar tetap membentuk kotak dan tidak harus diagonal. `min_aspect = 0` mematikan aturan ini.
+  - Setelah dipanjangkan, hasilnya di-clip ke frame. Kalau lebar < `min_size_frac × frame_w` **atau** tinggi < `min_size_frac × frame_h`, kembalikan `None`.
   - Jangan pakai label handedness dari MediaPipe, karena bisa tertukar di gambar yang di-mirror.
+- `HandTracker` memakai confidence 0,3 (detection, presence, tracking), lebih rendah dari default MediaPipe 0,5, supaya tangan yang sebagian keluar layar atau blur tetap ter-track.
 
 ### 8.2 Smoothing
 
 `OneEuroFilter(min_cutoff=1.0, beta=0.01, d_cutoff=1.0)`, dengan `__call__(t, x) -> float` dan `reset()`. `BoxSmoother` memakai 4 filter (x0, y0, x1, y1). Filter di-reset kalau kotak hilang lebih dari 0,3 s, supaya kotak tidak "terbang" dari posisi lama.
+
+`BoxHold(hold_s=lost_reset_s)` dengan `update(t, rect) -> Rect | None`: kalau deteksi putus sesaat, kotak terakhir tetap **ditampilkan** paling lama `hold_s`, supaya tidak kedip. Kotak tahanan ini hanya untuk gambar. Trigger dan stamp (bagian 9) tetap memakai kotak segar dari `BoxSmoother`.
 
 ### 8.3 Gambar
 
@@ -501,6 +505,7 @@ pinch_cooldown_s = 1.0
 
 [box]
 min_size_frac = 0.06
+min_aspect = 0.5          # sisi pendek kotak minimal 0.5 × sisi panjang (0 = mati)
 color = "#39FF14"
 one_euro_min_cutoff = 1.0
 one_euro_beta = 0.01

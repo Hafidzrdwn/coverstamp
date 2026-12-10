@@ -21,6 +21,7 @@ def test_defaults_from_empty_file(tmp_path: Path) -> None:
     assert cfg.box.color == "#39FF14"
     assert cfg.covers.order == ["c1", "c2", "c4", "c8", "c3", "c5", "c6", "c7"]
     assert cfg.output.fps == 30
+    assert cfg.box.min_aspect == 0.5
 
 
 def test_none_path_gives_defaults(tmp_path: Path) -> None:

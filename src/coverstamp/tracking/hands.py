@@ -7,7 +7,9 @@ from mediapipe.tasks.python import BaseOptions, vision
 
 from coverstamp.gestures import Hand
 
-MIN_CONFIDENCE = 0.5
+# Lower than MediaPipe's 0.5 default so hands partly outside the frame or motion-blurred
+# stay tracked; measured on samples/me.mp4.
+MIN_CONFIDENCE = 0.3
 
 
 class HandTracker:
