@@ -8,9 +8,11 @@ import numpy as np
 
 from coverstamp.covers.spec import COVERS, CoverSpec, Region
 from coverstamp.fx.color import bgr_to_hex, hex_to_bgr, lab_stats
+from coverstamp.fx.compose import paste
 from coverstamp.fx.fill import normalized_fill
 from coverstamp.fx.texture import GrainTexture, add_grain, estimate_grain
 from coverstamp.geometry import Rect, pad_box
+from coverstamp.tracking.face import FACE_MODEL, FaceTracker, face_anchor_points
 from coverstamp.tracking.models import require_model
 from coverstamp.tracking.segmenter import PersonSegmenter
 
@@ -29,7 +31,11 @@ JPEG_EXTENSIONS = (".jpg", ".jpeg")
 PREVIEW_TILE = 240
 PREVIEW_HEADER = 32
 PREVIEW_LABEL = 48
-PREVIEW_COLUMNS = ("asli", "mask artis + region", "plate", "overlay")
+PREVIEW_COLUMNS = ("asli", "mask artis + region", "plate", "overlay + elemen")
+PREVIEW_ANCHOR_COLOR = (255, 0, 255)
+BANANA_HSV_LOW = (18, 151, 151)
+BANANA_HSV_HIGH = (35, 255, 255)
+GRABCUT_ITERATIONS = 5
 
 
 class CoverFileError(Exception):
@@ -47,6 +53,8 @@ class PreparedCover:
     fill_mask: np.ndarray
     plate: np.ndarray
     overlays: dict[str, np.ndarray]
+    elements: dict[str, tuple[np.ndarray, Rect]]
+    face_points: np.ndarray | None
 
 
 def find_cover_file(covers_dir: Path, file_name: str) -> Path | None:
@@ -64,17 +72,22 @@ def find_cover_file(covers_dir: Path, file_name: str) -> Path | None:
 def prepare_all(covers_dir: Path, cache_dir: Path, models_dir: Path) -> None:
     sources = _locate_covers(covers_dir)
     model_path = require_model(models_dir, SEGMENT_MODEL)
+    face_model_path = require_model(models_dir, FACE_MODEL)
     cache_dir.mkdir(parents=True, exist_ok=True)
     overrides_dir = covers_dir / "overrides"
     segmenter = PersonSegmenter(model_path, "image")
+    face_tracker = FaceTracker(face_model_path, "image")
     prepared = []
     try:
         for spec in COVERS.values():
             print(f"{spec.id}: menyiapkan {sources[spec.id].name} ...")
             image = _read_image(sources[spec.id])
-            prepared.append(prepare_cover(spec, image, segmenter, overrides_dir, cache_dir))
+            prepared.append(
+                prepare_cover(spec, image, segmenter, overrides_dir, cache_dir, face_tracker)
+            )
     finally:
         segmenter.close()
+        face_tracker.close()
     preview_path = cache_dir / "prepare_preview.png"
     cv2.imwrite(str(preview_path), build_preview(prepared))
     print(f"Selesai. Cek hasilnya di {preview_path}")
@@ -86,19 +99,31 @@ def prepare_cover(
     segmenter: PersonSegmenter,
     overrides_dir: Path,
     cache_dir: Path,
+    face_tracker: FaceTracker | None = None,
 ) -> PreparedCover:
     artist = _artist_mask(spec, image, segmenter, overrides_dir)
     fill_mask = np.maximum(artist, _regions_mask(spec.keep, image.shape[:2]))
     plate = _plate(spec, image, fill_mask, overrides_dir)
     overlays = {region.name: _crop_region(image, region) for region in spec.keep}
+    elements = {
+        region.name: _cut_element(spec, region, image, overrides_dir) for region in spec.elements
+    }
+    face_points = _face_points(spec, image, face_tracker) if spec.needs_face else None
     stats = _stats(spec, image, artist, fill_mask, plate)
+    if elements:
+        stats["elements"] = {name: [rect.x, rect.y] for name, (_, rect) in elements.items()}
 
     cv2.imwrite(str(cache_dir / f"{spec.id}_plate.png"), plate)
     cv2.imwrite(str(cache_dir / f"{spec.id}_mask.png"), (artist * 255).astype(np.uint8))
     for name, overlay in overlays.items():
         cv2.imwrite(str(cache_dir / f"{spec.id}_{name}.png"), overlay)
+    for name, (rgba, _) in elements.items():
+        cv2.imwrite(str(cache_dir / f"{spec.id}_{name}.png"), rgba)
+    if face_points is not None:
+        face_json = json.dumps({"points": face_points.tolist()})
+        (cache_dir / f"{spec.id}_face.json").write_text(face_json, encoding="utf-8")
     (cache_dir / f"{spec.id}.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
-    return PreparedCover(spec, image, fill_mask, plate, overlays)
+    return PreparedCover(spec, image, fill_mask, plate, overlays, elements, face_points)
 
 
 def silhouette_hex(image: np.ndarray, mask: np.ndarray) -> str:
@@ -127,7 +152,7 @@ def build_preview(prepared: list[PreparedCover]) -> np.ndarray:
         cv2.putText(canvas, cover.spec.id, (8, y + PREVIEW_TILE // 2), 0, 0.8, (40, 190, 255), 2)
         tiles = (
             cover.image,
-            _mask_visual(cover.image, cover.fill_mask),
+            _mask_visual(cover),
             cover.plate,
             _overlay_visual(cover),
         )
@@ -215,6 +240,78 @@ def _crop_region(image: np.ndarray, region: Region) -> np.ndarray:
     return image[rect.y : rect.y1, rect.x : rect.x1].copy()
 
 
+def _face_points(
+    spec: CoverSpec, image: np.ndarray, face_tracker: FaceTracker | None
+) -> np.ndarray:
+    face = face_tracker.detect(image) if face_tracker is not None else None
+    if face is not None:
+        return face.points
+    print(
+        f"  peringatan: wajah di {spec.id} tidak terdeteksi, jadi dipakai anchor cadangan "
+        "dari spec. Cek titik ungunya di prepare_preview.png."
+    )
+    height, width = image.shape[:2]
+    return np.array(spec.face_anchors, np.float32) * np.float32((width, height))
+
+
+def _cut_element(
+    spec: CoverSpec, region: Region, image: np.ndarray, overrides_dir: Path
+) -> tuple[np.ndarray, Rect]:
+    height, width = image.shape[:2]
+    rect = Rect(0, 0, width, height).sub(region.box)
+    override = _read_override(
+        overrides_dir / f"{spec.id}_{region.name}_mask.png", (height, width), cv2.IMREAD_GRAYSCALE
+    )
+    if override is None:
+        alpha = ELEMENT_CUTTERS[region.name](image, rect)
+    else:
+        alpha = np.where(override[rect.y : rect.y1, rect.x : rect.x1] > 127, 255, 0)
+    crop = image[rect.y : rect.y1, rect.x : rect.x1]
+    return np.dstack([crop, alpha.astype(np.uint8)]), rect
+
+
+def _full_alpha(image: np.ndarray, rect: Rect) -> np.ndarray:
+    return np.full((rect.h, rect.w), 255, np.uint8)
+
+
+def _yellow_alpha(image: np.ndarray, rect: Rect) -> np.ndarray:
+    hsv = cv2.cvtColor(image[rect.y : rect.y1, rect.x : rect.x1], cv2.COLOR_BGR2HSV)
+    return cv2.inRange(hsv, BANANA_HSV_LOW, BANANA_HSV_HIGH)
+
+
+def _grabcut_alpha(image: np.ndarray, rect: Rect) -> np.ndarray:
+    height, width = image.shape[:2]
+    # GrabCut learns the background from pixels outside the rect, so it needs a margin around it.
+    margin = max(rect.w, rect.h) // 2
+    outer = Rect(rect.x - margin, rect.y - margin, rect.w + 2 * margin, rect.h + 2 * margin)
+    outer = outer.clip(width, height) or Rect(0, 0, width, height)
+    crop = np.ascontiguousarray(image[outer.y : outer.y1, outer.x : outer.x1])
+    labels = np.zeros(crop.shape[:2], np.uint8)
+    inner = (rect.x - outer.x, rect.y - outer.y, rect.w, rect.h)
+    background_model = np.zeros((1, 65), np.float64)
+    foreground_model = np.zeros((1, 65), np.float64)
+    cv2.grabCut(
+        crop,
+        labels,
+        inner,
+        background_model,
+        foreground_model,
+        GRABCUT_ITERATIONS,
+        cv2.GC_INIT_WITH_RECT,
+    )
+    foreground = (labels == cv2.GC_FGD) | (labels == cv2.GC_PR_FGD)
+    alpha = np.where(foreground, 255, 0).astype(np.uint8)
+    x, y = inner[0], inner[1]
+    return alpha[y : y + rect.h, x : x + rect.w]
+
+
+ELEMENT_CUTTERS = {
+    "eye_strip": _full_alpha,
+    "banana": _yellow_alpha,
+    "heart": _grabcut_alpha,
+}
+
+
 def _plate(
     spec: CoverSpec, image: np.ndarray, fill_mask: np.ndarray, overrides_dir: Path
 ) -> np.ndarray:
@@ -269,12 +366,20 @@ def _stats(
     return stats
 
 
-def _mask_visual(image: np.ndarray, fill_mask: np.ndarray) -> np.ndarray:
-    dimmed = (image * 0.35).astype(np.uint8)
-    red = np.zeros_like(image)
+def _mask_visual(cover: PreparedCover) -> np.ndarray:
+    dimmed = (cover.image * 0.35).astype(np.uint8)
+    red = np.zeros_like(cover.image)
     red[..., 2] = 255
-    alpha = (fill_mask * 0.6)[..., None]
-    return (dimmed * (1 - alpha) + red * alpha).astype(np.uint8)
+    alpha = (cover.fill_mask * 0.6)[..., None]
+    visual = (dimmed * (1 - alpha) + red * alpha).astype(np.uint8)
+    if cover.face_points is not None:
+        anchors = cover.face_points
+        if len(anchors) != 3:
+            anchors = face_anchor_points(anchors)
+        radius = max(3, cover.image.shape[1] // 80)
+        for x, y in anchors:
+            cv2.circle(visual, (round(x), round(y)), radius, PREVIEW_ANCHOR_COLOR, -1)
+    return visual
 
 
 def _overlay_visual(cover: PreparedCover) -> np.ndarray:
@@ -282,4 +387,6 @@ def _overlay_visual(cover: PreparedCover) -> np.ndarray:
     for region in cover.spec.keep:
         rect = _region_rect(region.box, cover.image.shape[:2])
         canvas[rect.y : rect.y1, rect.x : rect.x1] = cover.overlays[region.name]
+    for rgba, rect in cover.elements.values():
+        paste(canvas, rgba[..., :3], rect.x, rect.y, rgba[..., 3].astype(np.float32) / 255.0)
     return canvas

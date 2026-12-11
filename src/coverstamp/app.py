@@ -18,6 +18,7 @@ from coverstamp.render import Renderer
 from coverstamp.smoothing import BoxHold, BoxSmoother
 from coverstamp.stack import CoverStack
 from coverstamp.tracking.clock import MonotonicMs
+from coverstamp.tracking.face import FACE_MODEL, FaceLandmarks, FaceTracker
 from coverstamp.tracking.hands import HandTracker
 from coverstamp.tracking.models import MODELS_DIR, ModelMissingError, require_model
 from coverstamp.tracking.segmenter import SEG_MODEL_FILES, PersonSegmenter
@@ -132,13 +133,18 @@ def run_app(cfg: AppConfig, source: Path | None) -> int:
 def _run_loop(cfg: AppConfig, source: Path | None) -> int:
     hand_model = require_model(MODELS_DIR, "hand_landmarker.task")
     seg_model = require_model(MODELS_DIR, SEG_MODEL_FILES[cfg.perf.seg_model])
+    face_model = require_model(MODELS_DIR, FACE_MODEL)
     assets = load_assets(CACHE_DIR, {cover_id: COVERS[cover_id] for cover_id in cfg.covers.order})
     renderer = Renderer(assets, cfg)
     capture = open_source(cfg.camera, source)
     hand_tracker = HandTracker(hand_model)
     segmenter = PersonSegmenter(seg_model, "video")
+    face_tracker = FaceTracker(face_model, "video")
     clock = MonotonicMs()
     seg_clock = MonotonicMs()
+    face_clock = MonotonicMs()
+    face: FaceLandmarks | None = None
+    face_frames = 0
     is_file = source is not None
     frame_interval = _file_frame_interval(capture) if is_file else 0.0
     session = LiveSession(cfg)
@@ -179,7 +185,15 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
                 segmenter.reset()
             stage_start = _lap(timings, "seg", stage_start)
 
-            output = renderer.render(frame, t, session.stack, mask, None, session.shown_box)
+            if _needs_face(session, assets):
+                if face_frames % cfg.perf.face_every == 0:
+                    face = face_tracker.detect(frame, face_clock.next(t))
+                face_frames += 1
+            else:
+                face, face_frames = None, 0
+            stage_start = _lap(timings, "face", stage_start)
+
+            output = renderer.render(frame, t, session.stack, mask, face, session.shown_box)
             _lap(timings, "render", stage_start)
             if recorder is not None:
                 recorder.push(output, t)
@@ -223,6 +237,7 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
             _stop_recording_quietly(session, recorder)
         hand_tracker.close()
         segmenter.close()
+        face_tracker.close()
         capture.release()
         cv2.destroyAllWindows()
 
@@ -258,6 +273,10 @@ def _stop_recording_quietly(session: LiveSession, recorder: Recorder) -> None:
 
 def _needs_segmentation(session: LiveSession, assets: dict[str, CoverAssets]) -> bool:
     return any(assets[cover.cover_id].spec.needs_segmentation for cover in session.stack.items)
+
+
+def _needs_face(session: LiveSession, assets: dict[str, CoverAssets]) -> bool:
+    return any(assets[cover.cover_id].spec.needs_face for cover in session.stack.items)
 
 
 def _lap(timings: dict[str, float], stage: str, stage_start: float) -> float:

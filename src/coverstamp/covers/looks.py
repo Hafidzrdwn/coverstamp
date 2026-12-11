@@ -15,15 +15,19 @@ from coverstamp.fx.color import (
     stretch_levels,
 )
 from coverstamp.fx.compose import alpha_over, feather, inner_feather
-from coverstamp.fx.texture import GrainTexture, add_grain, motion_blur
+from coverstamp.fx.texture import GrainTexture, add_color_noise, add_grain, motion_blur
 from coverstamp.fx.trail import GhostTrail
+from coverstamp.fx.warp import paste_affine, similarity_from_points
 from coverstamp.geometry import Rect, cover_fit
-from coverstamp.tracking.face import FaceLandmarks
+from coverstamp.tracking.face import FaceLandmarks, face_anchor_points
 
 PERSON_THRESHOLD = 0.5
 SILHOUETTE_GRAIN_SIGMA = 9.0
 SILHOUETTE_SIGMA_FRAC = 0.025
 SIDELIGHT_SIGMA_FRAC = 0.008
+# Torn-paper edge: grain size in px and how far (relative to the soft edge) it pushes the cut.
+PAPER_JAG_SIGMA = 1.5
+PAPER_JAG_AMPLITUDE = 0.35
 
 
 @dataclass
@@ -174,6 +178,60 @@ def head_side_light(
     return (1.0 - (1.0 - light_min) * smooth).astype(np.float32)
 
 
+def paper_collage(ctx: LookContext) -> np.ndarray:
+    params = ctx.assets.spec.params
+    out = plate_only(ctx)
+    body = (_window_mask(ctx) > params["mask_threshold"]).astype(np.uint8)
+    if body.any():
+        if "paper" not in ctx.state:
+            ctx.state["paper"] = _solid(out, params["paper_hex"])
+        out = cv2.copyTo(ctx.state["paper"], _paper_mask(ctx, body).astype(np.uint8), out)
+        person = contrast(_window(ctx), params["contrast"], body)
+        person = add_color_noise(person, params["print_noise_sigma"], _grain(ctx))
+        out = cv2.copyTo(person, body, out)
+    if ctx.face is not None:
+        _paste_face_elements(out, ctx, ctx.face)
+    return out
+
+
+def _paper_mask(ctx: LookContext, body: np.ndarray) -> np.ndarray:
+    radius = max(1, round(ctx.assets.spec.params["paper_dilate_frac"] * ctx.rect.w))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+    soft = cv2.GaussianBlur(cv2.dilate(body, kernel).astype(np.float32), (0, 0), radius)
+    edge_band = 4.0 * soft * (1.0 - soft)
+    return soft + _paper_jag(ctx) * edge_band > 0.5
+
+
+def _paper_jag(ctx: LookContext) -> np.ndarray:
+    shape = (ctx.rect.h, ctx.rect.w)
+    jag = ctx.state.get("paper_jag")
+    if jag is None or jag.shape != shape:
+        noise = np.random.default_rng().standard_normal(shape, dtype=np.float32)
+        noise = cv2.GaussianBlur(noise, (0, 0), PAPER_JAG_SIGMA)
+        jag = noise * np.float32(PAPER_JAG_AMPLITUDE / max(float(noise.std()), 1e-6))
+        ctx.state["paper_jag"] = jag
+    return jag
+
+
+def _paste_face_elements(out: np.ndarray, ctx: LookContext, face: FaceLandmarks) -> None:
+    assets = ctx.assets
+    if assets.face_points is None or not assets.elements:
+        return
+    matrix = similarity_from_points(_cover_anchors(assets), face_anchor_points(face.points))
+    if matrix is None:
+        return
+    rect_origin = np.array([ctx.rect.x, ctx.rect.y], np.float64)
+    for name, rgba in assets.elements.items():
+        placed = matrix.copy()
+        placed[:, 2] = matrix[:, :2] @ assets.stats["elements"][name] + matrix[:, 2] - rect_origin
+        paste_affine(out, rgba, placed)
+
+
+def _cover_anchors(assets: CoverAssets) -> np.ndarray:
+    points = assets.face_points
+    return points if len(points) == 3 else face_anchor_points(points)
+
+
 def _window(ctx: LookContext) -> np.ndarray:
     rect = ctx.rect
     return ctx.frame[rect.y : rect.y1, rect.x : rect.x1]
@@ -203,7 +261,7 @@ LOOKS: dict[str, LookFn] = {
     "passport_vintage": passport_vintage,
     "blur_silhouette": blur_silhouette,
     "sticker_face": plate_only,
-    "paper_collage": plate_only,
+    "paper_collage": paper_collage,
     "ghost_profile": ghost_profile,
     "mini_tv_warm": mini_tv_warm,
     "night_blue": night_blue,

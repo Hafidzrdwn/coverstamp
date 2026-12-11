@@ -128,6 +128,12 @@ def _validate_choices(config: AppConfig) -> None:
     _require_choice("trigger", "mode", config.trigger.mode, TRIGGER_MODES)
     _require_choice("transition", "kind", config.transition.kind, TRANSITION_KINDS)
     _require_choice("perf", "seg_model", config.perf.seg_model, SEG_MODELS)
+    face_every = config.perf.face_every
+    if isinstance(face_every, bool) or not isinstance(face_every, int) or face_every < 1:
+        raise ConfigError(
+            f"Nilai face_every = {face_every!r} di [perf] tidak valid. "
+            "Isi bilangan bulat 1 atau lebih, misal face_every = 2."
+        )
 
 
 def _require_choice(section: str, key: str, value: str, choices: tuple[str, ...]) -> None:

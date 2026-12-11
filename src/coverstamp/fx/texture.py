@@ -32,6 +32,16 @@ def add_grain(
     return cv2.add(img, cv2.merge([noise16, noise16, noise16]), dtype=cv2.CV_8U)
 
 
+def add_color_noise(
+    img: np.ndarray, sigma: float, texture: GrainTexture, mask: np.ndarray | None = None
+) -> np.ndarray:
+    height, width = img.shape[:2]
+    noise = (texture.sample((height, 3 * width)) * np.float32(sigma)).reshape(height, width, 3)
+    if mask is not None:
+        noise *= mask[..., None]
+    return cv2.add(img, np.rint(noise).astype(np.int16), dtype=cv2.CV_8U)
+
+
 def estimate_grain(img: np.ndarray, mask: np.ndarray | None = None) -> float:
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
     high_pass = gray - cv2.GaussianBlur(gray, (0, 0), HIGH_PASS_SIGMA)

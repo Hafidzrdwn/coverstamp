@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import cv2
@@ -14,6 +15,7 @@ from coverstamp.covers.prepare import (
     trail_hex,
 )
 from coverstamp.covers.spec import CoverSpec, Region
+from coverstamp.tracking.face import FaceLandmarks
 
 
 def test_missing_cover_message(tmp_path: Path) -> None:
@@ -123,3 +125,121 @@ def test_override_plate_still_erases_keep_regions(tmp_path: Path) -> None:
     )
 
     assert abs(int(prepared.plate[20, 20, 0]) - 77) <= 4
+
+
+class NoFaceTracker:
+    def detect(self, frame: np.ndarray, ts_ms: int | None = None) -> FaceLandmarks | None:
+        return None
+
+
+class FixedFaceTracker:
+    def detect(self, frame: np.ndarray, ts_ms: int | None = None) -> FaceLandmarks | None:
+        return FaceLandmarks(np.tile(np.float32([10, 20]), (478, 1)))
+
+
+FALLBACK = ((0.25, 0.5), (0.75, 0.5), (0.5, 0.8))
+
+
+def face_spec(**extra: object) -> CoverSpec:
+    return CoverSpec(
+        id="cx",
+        file="cx.png",
+        look="paper_collage",
+        plate="solid:#FFFFFF",
+        needs_face=True,
+        face_anchors=FALLBACK,
+        **extra,
+    )
+
+
+def test_undetected_cover_face_falls_back_to_anchors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    image = np.zeros((100, 100, 3), np.uint8)
+
+    prepared = prepare_cover(
+        face_spec(), image, SinglePointSegmenter(), tmp_path / "none", tmp_path, NoFaceTracker()
+    )
+
+    expected = [[25, 50], [75, 50], [50, 80]]
+    assert np.allclose(prepared.face_points, expected)
+    saved = json.loads((tmp_path / "cx_face.json").read_text(encoding="utf-8"))
+    assert np.allclose(saved["points"], expected)
+    assert "anchor cadangan" in capsys.readouterr().out
+
+
+def test_detected_cover_face_is_saved(tmp_path: Path) -> None:
+    image = np.zeros((100, 100, 3), np.uint8)
+
+    prepare_cover(
+        face_spec(), image, SinglePointSegmenter(), tmp_path / "none", tmp_path, FixedFaceTracker()
+    )
+
+    saved = json.loads((tmp_path / "cx_face.json").read_text(encoding="utf-8"))
+    assert np.array(saved["points"]).shape == (478, 2)
+
+
+def test_cover_without_face_writes_no_face_file(tmp_path: Path) -> None:
+    prepared_mask_width(tmp_path, {})
+
+    assert not (tmp_path / "cx_face.json").exists()
+
+
+def prepare_element(
+    tmp_path: Path, name: str, box: tuple[float, float, float, float], image: np.ndarray
+) -> tuple[np.ndarray, list[int]]:
+    spec = face_spec(elements=(Region(name, box),))
+    prepare_cover(
+        spec, image, SinglePointSegmenter(), tmp_path / "overrides", tmp_path, NoFaceTracker()
+    )
+    rgba = cv2.imread(str(tmp_path / f"cx_{name}.png"), cv2.IMREAD_UNCHANGED)
+    stats = json.loads((tmp_path / "cx.json").read_text(encoding="utf-8"))
+    return rgba, stats["elements"][name]
+
+
+def test_eye_strip_element_is_full_rectangle(tmp_path: Path) -> None:
+    image = np.random.default_rng(5).integers(0, 255, (100, 100, 3), dtype=np.uint8)
+
+    rgba, position = prepare_element(tmp_path, "eye_strip", (0.2, 0.2, 0.6, 0.4), image)
+
+    assert rgba.shape == (20, 40, 4)
+    assert rgba[..., 3].min() == 255
+    assert np.array_equal(rgba[..., :3], image[20:40, 20:60])
+    assert position == [20, 20]
+
+
+def test_banana_element_keeps_only_yellow(tmp_path: Path) -> None:
+    image = np.full((100, 100, 3), 250, np.uint8)
+    image[25:35, 25:30] = (0, 220, 240)
+
+    rgba, _ = prepare_element(tmp_path, "banana", (0.2, 0.2, 0.4, 0.4), image)
+
+    assert rgba[5:15, 5:10, 3].min() == 255
+    assert rgba[:4, :, 3].max() == 0
+    assert rgba[:, 12:, 3].max() == 0
+
+
+def test_heart_element_is_cut_out(tmp_path: Path) -> None:
+    rng = np.random.default_rng(6)
+    image = np.clip(rng.normal(245, 4, (100, 100, 3)), 0, 255).astype(np.uint8)
+    cv2.circle(image, (50, 50), 12, (40, 40, 220), -1)
+
+    rgba, _ = prepare_element(tmp_path, "heart", (0.3, 0.3, 0.7, 0.7), image)
+
+    assert rgba[20, 20, 3] == 255
+    assert rgba[:3, :3, 3].max() == 0
+    assert rgba[-3:, -3:, 3].max() == 0
+
+
+def test_element_mask_override_is_used(tmp_path: Path) -> None:
+    overrides = tmp_path / "overrides"
+    overrides.mkdir()
+    mask = np.zeros((100, 100), np.uint8)
+    mask[22:26, 22:26] = 255
+    cv2.imwrite(str(overrides / "cx_banana_mask.png"), mask)
+    image = np.full((100, 100, 3), 250, np.uint8)
+
+    rgba, _ = prepare_element(tmp_path, "banana", (0.2, 0.2, 0.4, 0.4), image)
+
+    assert rgba[2:6, 2:6, 3].min() == 255
+    assert int((rgba[..., 3] > 0).sum()) == 16

@@ -11,6 +11,7 @@ from coverstamp.covers.spec import COVERS
 from coverstamp.geometry import center_rect, cover_fit
 from coverstamp.render import Renderer
 from coverstamp.stack import CoverStack
+from coverstamp.tracking.face import FACE_MODEL, FaceLandmarks, FaceTracker
 from coverstamp.tracking.models import MODELS_DIR, require_model
 from coverstamp.tracking.segmenter import SEG_MODEL_FILES, PersonSegmenter
 
@@ -38,8 +39,17 @@ def render_preview(
             mask = segmenter.segment(frame)
         finally:
             segmenter.close()
+    face = None
+    if any(COVERS[cover_id].needs_face for cover_id in cover_ids):
+        face_tracker = FaceTracker(require_model(MODELS_DIR, FACE_MODEL), "image")
+        try:
+            face = face_tracker.detect(frame)
+        finally:
+            face_tracker.close()
+        if face is None:
+            print("Wajah tidak terdeteksi di gambar ini, jadi elemen wajah c3/c4 tidak digambar.")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(out_path), preview_grid(frame, mask, assets, cover_ids, cfg))
+    cv2.imwrite(str(out_path), preview_grid(frame, mask, assets, cover_ids, cfg, face))
     return out_path
 
 
@@ -49,6 +59,7 @@ def preview_grid(
     assets: dict[str, CoverAssets],
     cover_ids: list[str],
     cfg: AppConfig,
+    face: FaceLandmarks | None = None,
 ) -> np.ndarray:
     frame_h, frame_w = frame.shape[:2]
     rect = center_rect(frame_w, frame_h, PREVIEW_RECT_FRAC)
@@ -57,7 +68,7 @@ def preview_grid(
     for cover_id in cover_ids:
         stack = CoverStack([cover_id])
         stack.stamp(rect, 0.0)
-        rendered = renderer.render(frame, 0.0, stack, mask, None, rect)
+        rendered = renderer.render(frame, 0.0, stack, mask, face, rect)
         cells.append(
             _label(cv2.resize(rendered, PREVIEW_CELL, interpolation=cv2.INTER_AREA), cover_id)
         )

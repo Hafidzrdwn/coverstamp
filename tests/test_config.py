@@ -74,3 +74,9 @@ def test_broken_toml_raises(tmp_path: Path) -> None:
 def test_unknown_seg_model_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="seg_model"):
         load_config(write_toml(tmp_path, '[perf]\nseg_model = "huge"\n'))
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5"])
+def test_face_every_must_be_positive_integer(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigError, match="face_every"):
+        load_config(write_toml(tmp_path, f"[perf]\nface_every = {value}\n"))

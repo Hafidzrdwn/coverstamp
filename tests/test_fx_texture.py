@@ -1,6 +1,13 @@
 import numpy as np
+import pytest
 
-from coverstamp.fx.texture import GrainTexture, add_grain, estimate_grain, motion_blur
+from coverstamp.fx.texture import (
+    GrainTexture,
+    add_color_noise,
+    add_grain,
+    estimate_grain,
+    motion_blur,
+)
 
 
 def test_zero_grain_is_identical() -> None:
@@ -88,3 +95,23 @@ def test_grain_strength_follows_sigma() -> None:
     out = add_grain(img, 6.0, GrainTexture(np.random.default_rng(12)))
 
     assert abs(float(out[..., 0].std()) - 6.0) < 0.6
+
+
+def test_color_noise_differs_per_channel_and_follows_sigma() -> None:
+    img = np.full((80, 80, 3), 128, np.uint8)
+
+    out = add_color_noise(img, 10.0, GrainTexture(np.random.default_rng(4))).astype(np.float32)
+
+    assert out.std(axis=(0, 1)) == pytest.approx([10.0, 10.0, 10.0], rel=0.15)
+    assert np.abs(out[..., 0] - out[..., 1]).mean() > 5.0
+
+
+def test_color_noise_respects_mask() -> None:
+    img = np.full((40, 40, 3), 128, np.uint8)
+    mask = np.zeros((40, 40), np.float32)
+    mask[:, :20] = 1.0
+
+    out = add_color_noise(img, 10.0, GrainTexture(np.random.default_rng(4)), mask)
+
+    assert np.array_equal(out[:, 20:], img[:, 20:])
+    assert out[:, :20].std() > 5.0

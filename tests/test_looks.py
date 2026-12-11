@@ -8,6 +8,7 @@ from coverstamp.covers.spec import COVERS
 from coverstamp.fx.color import hex_to_bgr
 from coverstamp.geometry import Rect
 from coverstamp.render import cover_state
+from coverstamp.tracking.face import FaceLandmarks
 
 RECT = Rect(200, 100, 320, 240)
 FRAME_SHAPE = (720, 1280, 3)
@@ -232,3 +233,50 @@ def test_body_edge_shows_no_camera_halo(fake_assets: dict[str, CoverAssets], cov
     just_outside = out[100:170, 76:78].reshape(-1, 3).mean(axis=0)
     plate = ctx.state["plate"][100:170, 76:78].reshape(-1, 3).mean(axis=0)
     assert np.abs(just_outside - plate).max() < 5
+
+
+def face_at_cover_anchors(assets: CoverAssets, rect: Rect) -> FaceLandmarks:
+    anchors = assets.face_points + np.float32((rect.x, rect.y))
+    points = np.zeros((478, 2), np.float32)
+    points[[33, 133]] = anchors[0]
+    points[[362, 263]] = anchors[1]
+    points[152] = anchors[2]
+    return FaceLandmarks(points)
+
+
+def element_pixel_count(out: np.ndarray, assets: CoverAssets) -> int:
+    color = next(iter(assets.elements.values()))[0, 0, :3]
+    return int(np.all(out == color, axis=2).sum())
+
+
+def test_paper_collage_without_face_skips_elements(fake_assets: dict[str, CoverAssets]) -> None:
+    out = LOOKS["paper_collage"](context(fake_assets["c4"], person_mask()))
+
+    assert element_pixel_count(out, fake_assets["c4"]) == 0
+
+
+def test_paper_collage_places_elements_on_face(fake_assets: dict[str, CoverAssets]) -> None:
+    assets = fake_assets["c4"]
+    ctx = context(assets, person_mask())
+    ctx.face = face_at_cover_anchors(assets, RECT)
+
+    out = LOOKS["paper_collage"](ctx)
+
+    for name, (x, y) in assets.stats["elements"].items():
+        assert np.array_equal(out[y + 4, x + 5], assets.elements[name][4, 5, :3])
+    assert element_pixel_count(out, assets) == 80 * len(assets.elements)
+
+
+def test_paper_collage_pastes_printed_body_on_paper(fake_assets: dict[str, CoverAssets]) -> None:
+    frame = np.full(FRAME_SHAPE, 90, np.uint8)
+
+    out = LOOKS["paper_collage"](context(fake_assets["c4"], person_mask(), frame))
+
+    body = out[80:180, 110:210].astype(np.float32)
+    assert body.mean() == pytest.approx(90, abs=3)
+    assert body.std() > 5
+    paper = np.all(out == hex_to_bgr("#FBF9F4"), axis=2)
+    rows, cols = np.nonzero(paper)
+    assert paper.any()
+    assert rows.min() >= 40 and rows.max() <= 230
+    assert cols.min() >= 70 and cols.max() <= 250

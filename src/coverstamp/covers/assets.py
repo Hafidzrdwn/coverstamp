@@ -40,16 +40,29 @@ def _load_cover(cache_dir: Path, spec: CoverSpec) -> CoverAssets:
         region.name: _read_image(cache_dir / f"{spec.id}_{region.name}.png", spec)
         for region in spec.keep
     }
-    stats_path = cache_dir / f"{spec.id}.json"
-    if not stats_path.is_file():
-        raise _missing(spec, stats_path)
+    elements = {
+        region.name: _read_image(cache_dir / f"{spec.id}_{region.name}.png", spec)
+        for region in spec.elements
+    }
+    face_points = None
+    if spec.needs_face:
+        face = _read_json(cache_dir / f"{spec.id}_face.json", spec)
+        face_points = np.array(face["points"], np.float32)
     return CoverAssets(
         spec=spec,
         size=(plate.shape[1], plate.shape[0]),
         plate=plate,
         overlays=overlays,
-        stats=json.loads(stats_path.read_text(encoding="utf-8")),
+        elements=elements,
+        stats=_read_json(cache_dir / f"{spec.id}.json", spec),
+        face_points=face_points,
     )
+
+
+def _read_json(path: Path, spec: CoverSpec) -> dict[str, Any]:
+    if not path.is_file():
+        raise _missing(spec, path)
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _read_image(path: Path, spec: CoverSpec) -> np.ndarray:

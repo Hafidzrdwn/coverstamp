@@ -14,7 +14,16 @@ def write_fake_cache(cache: Path, cover_id: str, size: tuple[int, int]) -> None:
     cv2.imwrite(str(cache / f"{cover_id}_plate.png"), np.full((size[1], size[0], 3), 90, np.uint8))
     for region in COVERS[cover_id].keep:
         cv2.imwrite(str(cache / f"{cover_id}_{region.name}.png"), np.zeros((5, 8, 3), np.uint8))
-    stats = {"subject": {"mean": [50, 0, 0], "std": [10, 2, 2]}, "grain": 3.0}
+    stats: dict = {"subject": {"mean": [50, 0, 0], "std": [10, 2, 2]}, "grain": 3.0}
+    spec = COVERS[cover_id]
+    if spec.elements:
+        stats["elements"] = {region.name: [4, 6] for region in spec.elements}
+        for region in spec.elements:
+            rgba = np.full((7, 9, 4), 200, np.uint8)
+            cv2.imwrite(str(cache / f"{cover_id}_{region.name}.png"), rgba)
+    if spec.needs_face:
+        points = {"points": [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]}
+        (cache / f"{cover_id}_face.json").write_text(json.dumps(points), encoding="utf-8")
     (cache / f"{cover_id}.json").write_text(json.dumps(stats), encoding="utf-8")
 
 
@@ -35,3 +44,22 @@ def test_load_assets_reads_cache(tmp_path: Path) -> None:
 def test_missing_cache_message(tmp_path: Path) -> None:
     with pytest.raises(AssetsMissingError, match="uv run coverstamp prepare"):
         load_assets(tmp_path, {"c1": COVERS["c1"]})
+
+
+def test_load_assets_reads_face_points_and_elements(tmp_path: Path) -> None:
+    write_fake_cache(tmp_path, "c4", (1900, 1900))
+
+    assets = load_assets(tmp_path, {"c4": COVERS["c4"]})["c4"]
+
+    assert assets.face_points is not None
+    assert assets.face_points.shape == (3, 2)
+    assert set(assets.elements) == {"eye_strip", "banana", "heart"}
+    assert assets.elements["heart"].shape == (7, 9, 4)
+
+
+def test_missing_face_file_asks_for_prepare(tmp_path: Path) -> None:
+    write_fake_cache(tmp_path, "c4", (1900, 1900))
+    (tmp_path / "c4_face.json").unlink()
+
+    with pytest.raises(AssetsMissingError, match="c4_face.json"):
+        load_assets(tmp_path, {"c4": COVERS["c4"]})
