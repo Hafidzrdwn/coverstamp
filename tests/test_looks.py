@@ -1,14 +1,16 @@
 import cv2
 import numpy as np
 import pytest
+from helpers import synthetic_face_points
 
 from coverstamp.covers.assets import CoverAssets
 from coverstamp.covers.looks import LOOKS, LookContext, head_side_light
 from coverstamp.covers.spec import COVERS
 from coverstamp.fx.color import hex_to_bgr
+from coverstamp.fx.warp import delaunay_triangles
 from coverstamp.geometry import Rect
 from coverstamp.render import cover_state
-from coverstamp.tracking.face import FaceLandmarks
+from coverstamp.tracking.face import FaceLandmarks, warp_points
 
 RECT = Rect(200, 100, 320, 240)
 FRAME_SHAPE = (720, 1280, 3)
@@ -280,3 +282,56 @@ def test_paper_collage_pastes_printed_body_on_paper(fake_assets: dict[str, Cover
     assert paper.any()
     assert rows.min() >= 40 and rows.max() <= 230
     assert cols.min() >= 70 and cols.max() <= 250
+
+
+def test_sticker_face_without_face_draws_no_stickers(fake_assets: dict[str, CoverAssets]) -> None:
+    assets = with_stickers(fake_assets["c3"])
+
+    out = LOOKS["sticker_face"](context(assets, person_mask()))
+
+    assert out.shape == (RECT.h, RECT.w, 3)
+    assert not np.all(out == STICKER_BGR, axis=2).any()
+
+
+STICKER_BGR = (255, 0, 255)
+
+
+def with_stickers(assets: CoverAssets) -> CoverAssets:
+    points = synthetic_face_points((150.0, 120.0), 60.0)
+    stickers = np.zeros((300, 300, 4), np.uint8)
+    stickers[100:120, 130:160] = (*STICKER_BGR, 255)
+    expand = assets.spec.params["face_expand"]
+    assets.face_points = points
+    assets.stickers = stickers
+    assets.sticker_triangles = delaunay_triangles(warp_points(points, expand))
+    return assets
+
+
+def test_sticker_face_follows_face(fake_assets: dict[str, CoverAssets]) -> None:
+    assets = with_stickers(fake_assets["c3"])
+    ctx = context(assets, person_mask())
+    ctx.face = FaceLandmarks(assets.face_points + np.float32((RECT.x, RECT.y)))
+
+    out = LOOKS["sticker_face"](ctx)
+
+    painted = np.all(out == STICKER_BGR, axis=2)
+    assert painted[102:118, 132:158].all()
+    assert painted.sum() == pytest.approx(20 * 30, rel=0.1)
+
+
+def test_sticker_face_uses_anchors_when_cover_face_was_not_found(
+    fake_assets: dict[str, CoverAssets],
+) -> None:
+    assets = with_stickers(fake_assets["c3"])
+    assets.face_points = np.array(assets.spec.face_anchors, np.float32) * 300
+    assets.sticker_triangles = None
+    ctx = context(assets, person_mask())
+    face = np.zeros((478, 2), np.float32)
+    face[[33, 133]] = assets.face_points[0] + (RECT.x, RECT.y)
+    face[[362, 263]] = assets.face_points[1] + (RECT.x, RECT.y)
+    face[152] = assets.face_points[2] + (RECT.x, RECT.y)
+    ctx.face = FaceLandmarks(face)
+
+    out = LOOKS["sticker_face"](ctx)
+
+    assert np.all(out[102:118, 132:158] == STICKER_BGR)

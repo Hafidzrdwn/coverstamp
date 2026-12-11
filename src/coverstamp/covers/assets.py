@@ -48,6 +48,7 @@ def _load_cover(cache_dir: Path, spec: CoverSpec) -> CoverAssets:
     if spec.needs_face:
         face = _read_json(cache_dir / f"{spec.id}_face.json", spec)
         face_points = np.array(face["points"], np.float32)
+    stickers, triangles = _read_stickers(cache_dir, spec)
     return CoverAssets(
         spec=spec,
         size=(plate.shape[1], plate.shape[0]),
@@ -56,7 +57,19 @@ def _load_cover(cache_dir: Path, spec: CoverSpec) -> CoverAssets:
         elements=elements,
         stats=_read_json(cache_dir / f"{spec.id}.json", spec),
         face_points=face_points,
+        stickers=stickers,
+        sticker_triangles=triangles,
     )
+
+
+def _read_stickers(cache_dir: Path, spec: CoverSpec) -> tuple[np.ndarray | None, np.ndarray | None]:
+    stickers_path = cache_dir / f"{spec.id}_stickers.png"
+    triangles_path = cache_dir / f"{spec.id}_stickers.json"
+    if not stickers_path.is_file():
+        return None, None
+    stickers = _read_image(stickers_path, spec)
+    triangles = _read_json(triangles_path, spec)["triangles"]
+    return stickers, (np.array(triangles, np.int32) if triangles else None)
 
 
 def _read_json(path: Path, spec: CoverSpec) -> dict[str, Any]:

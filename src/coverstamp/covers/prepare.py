@@ -7,12 +7,24 @@ import cv2
 import numpy as np
 
 from coverstamp.covers.spec import COVERS, CoverSpec, Region
-from coverstamp.fx.color import bgr_to_hex, hex_to_bgr, lab_stats
+from coverstamp.fx.color import LAB8_SCALE, bgr_to_hex, hex_to_bgr, lab_stats
 from coverstamp.fx.compose import paste
 from coverstamp.fx.fill import normalized_fill
 from coverstamp.fx.texture import GrainTexture, add_grain, estimate_grain
+from coverstamp.fx.warp import delaunay_triangles
 from coverstamp.geometry import Rect, pad_box
-from coverstamp.tracking.face import FACE_MODEL, FaceTracker, face_anchor_points
+from coverstamp.tracking.face import (
+    CHIN_CONTOUR,
+    EYEBROWS,
+    EYES,
+    FACE_MODEL,
+    LIPS,
+    NOSTRILS,
+    WARP_LANDMARKS,
+    FaceTracker,
+    face_anchor_points,
+    warp_points,
+)
 from coverstamp.tracking.models import require_model
 from coverstamp.tracking.segmenter import PersonSegmenter
 
@@ -36,6 +48,15 @@ PREVIEW_ANCHOR_COLOR = (255, 0, 255)
 BANANA_HSV_LOW = (18, 151, 151)
 BANANA_HSV_HIGH = (35, 255, 255)
 GRABCUT_ITERATIONS = 5
+STICKER_MEDIAN_KSIZE = 31
+STICKER_LAB_WEIGHTS = np.array([0.6, 1.4, 1.4], np.float32)
+STICKER_LAB_THRESHOLD = 16.0
+STICKER_SATURATION = 110
+SKIN_HUE = (2, 22)
+STICKER_OPEN_SIZE = 3
+STICKER_CLOSE_SIZE = 9
+STICKER_MIN_AREA = 40
+DRAFT_PREVIEW_DIM = 0.25
 
 
 class CoverFileError(Exception):
@@ -109,6 +130,8 @@ def prepare_cover(
         region.name: _cut_element(spec, region, image, overrides_dir) for region in spec.elements
     }
     face_points = _face_points(spec, image, face_tracker) if spec.needs_face else None
+    if spec.look == "sticker_face" and face_points is not None:
+        _prepare_stickers(spec, image, face_points, overrides_dir, cache_dir)
     stats = _stats(spec, image, artist, fill_mask, plate)
     if elements:
         stats["elements"] = {name: [rect.x, rect.y] for name, (_, rect) in elements.items()}
@@ -124,6 +147,25 @@ def prepare_cover(
         (cache_dir / f"{spec.id}_face.json").write_text(face_json, encoding="utf-8")
     (cache_dir / f"{spec.id}.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
     return PreparedCover(spec, image, fill_mask, plate, overlays, elements, face_points)
+
+
+def sticker_candidates(image: np.ndarray, area: np.ndarray) -> np.ndarray:
+    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+    local = cv2.medianBlur(lab, STICKER_MEDIAN_KSIZE)
+    # The threshold is in standard L*a*b* units; 8-bit L would make highlights look like stickers.
+    difference = (lab.astype(np.float32) - local) * (STICKER_LAB_WEIGHTS / LAB8_SCALE)
+    distinct = np.sqrt((difference * difference).sum(axis=2)) > STICKER_LAB_THRESHOLD
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    skin_hue = (hsv[..., 0] >= SKIN_HUE[0]) & (hsv[..., 0] <= SKIN_HUE[1])
+    vivid = (hsv[..., 1] > STICKER_SATURATION) & ~skin_hue
+    candidates = np.where((distinct | vivid) & (area > 0), 255, 0).astype(np.uint8)
+    candidates = cv2.morphologyEx(candidates, cv2.MORPH_OPEN, _ellipse(STICKER_OPEN_SIZE))
+    candidates = cv2.morphologyEx(candidates, cv2.MORPH_CLOSE, _ellipse(STICKER_CLOSE_SIZE))
+    candidates[area == 0] = 0
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(candidates, connectivity=8)
+    large = np.zeros(count, bool)
+    large[1:] = stats[1:, cv2.CC_STAT_AREA] >= STICKER_MIN_AREA
+    return np.where(large[labels], 255, 0).astype(np.uint8)
 
 
 def silhouette_hex(image: np.ndarray, mask: np.ndarray) -> str:
@@ -303,6 +345,86 @@ def _grabcut_alpha(image: np.ndarray, rect: Rect) -> np.ndarray:
     alpha = np.where(foreground, 255, 0).astype(np.uint8)
     x, y = inner[0], inner[1]
     return alpha[y : y + rect.h, x : x + rect.w]
+
+
+def _prepare_stickers(
+    spec: CoverSpec,
+    image: np.ndarray,
+    face_points: np.ndarray,
+    overrides_dir: Path,
+    cache_dir: Path,
+) -> None:
+    detected = len(face_points) != 3
+    expand = spec.params["face_expand"]
+    draft_path = cache_dir / f"{spec.id}_stickers_draft.png"
+    if detected:
+        area = _sticker_area(spec, face_points, image.shape[:2])
+        draft = sticker_candidates(image, area)
+        cv2.imwrite(str(draft_path), draft)
+        preview = np.where(draft[..., None] > 0, image, image * DRAFT_PREVIEW_DIM).astype(np.uint8)
+        cv2.imwrite(str(cache_dir / f"{spec.id}_stickers_draft_preview.png"), preview)
+    else:
+        print(
+            f"  peringatan: draft stiker {spec.id} butuh wajah yang terdeteksi. "
+            f"Buat mask stiker manual seukuran cover sebagai overrides/{spec.id}_stickers_mask.png."
+        )
+    stickers_path = cache_dir / f"{spec.id}_stickers.png"
+    triangles_path = cache_dir / f"{spec.id}_stickers.json"
+    override_name = f"{spec.id}_stickers_mask.png"
+    override = _read_override(overrides_dir / override_name, image.shape[:2], cv2.IMREAD_GRAYSCALE)
+    if override is None:
+        stickers_path.unlink(missing_ok=True)
+        triangles_path.unlink(missing_ok=True)
+        if detected:
+            print(
+                f"  draft stiker ada di {draft_path}. Bersihkan di Photopea lalu simpan sebagai "
+                f"assets/covers/overrides/{override_name} (langkahnya di docs/PROMPTS.md Fase 10)."
+            )
+        return
+    alpha = np.where(override > 127, 255, 0).astype(np.uint8)
+    triangles: list[list[int]] = []
+    if detected:
+        points = warp_points(face_points, expand)
+        triangles = _triangles_on_alpha(points, delaunay_triangles(points), alpha).tolist()
+    cv2.imwrite(str(stickers_path), np.dstack([image, alpha]))
+    triangles_path.write_text(json.dumps({"triangles": triangles}), encoding="utf-8")
+
+
+def _sticker_area(spec: CoverSpec, face_points: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    area = np.zeros(shape, np.uint8)
+    expanded_oval = warp_points(face_points, spec.params["face_expand"])[len(WARP_LANDMARKS) :]
+    _fill_hull(area, expanded_oval, 255)
+    excluded = [*EYES, *EYEBROWS, LIPS, NOSTRILS]
+    if not spec.params["include_tongue_letters"]:
+        excluded.append(LIPS + CHIN_CONTOUR)
+    for indices in excluded:
+        _fill_hull(area, face_points[list(indices)], 0)
+    return area
+
+
+def _fill_hull(canvas: np.ndarray, points: np.ndarray, value: int) -> None:
+    hull = cv2.convexHull(np.round(points).astype(np.int32))
+    cv2.fillConvexPoly(canvas, hull, value)
+
+
+def _triangles_on_alpha(points: np.ndarray, triangles: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    keep = [_triangle_touches_alpha(points[triangle], alpha) for triangle in triangles]
+    return triangles[np.array(keep, bool)]
+
+
+def _triangle_touches_alpha(corners: np.ndarray, alpha: np.ndarray) -> bool:
+    corners = np.round(corners).astype(np.int32)
+    visible = Rect(*cv2.boundingRect(corners)).clip(alpha.shape[1], alpha.shape[0])
+    if visible is None:
+        return False
+    inside = np.zeros((visible.h, visible.w), np.uint8)
+    cv2.fillConvexPoly(inside, corners - (visible.x, visible.y), 1)
+    region = alpha[visible.y : visible.y1, visible.x : visible.x1]
+    return bool(((region > 0) & (inside > 0)).any())
+
+
+def _ellipse(size: int) -> np.ndarray:
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size))
 
 
 ELEMENT_CUTTERS = {

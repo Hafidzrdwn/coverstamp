@@ -17,9 +17,9 @@ from coverstamp.fx.color import (
 from coverstamp.fx.compose import alpha_over, feather, inner_feather
 from coverstamp.fx.texture import GrainTexture, add_color_noise, add_grain, motion_blur
 from coverstamp.fx.trail import GhostTrail
-from coverstamp.fx.warp import paste_affine, similarity_from_points
+from coverstamp.fx.warp import paste_affine, piecewise_warp, similarity_from_points
 from coverstamp.geometry import Rect, cover_fit
-from coverstamp.tracking.face import FaceLandmarks, face_anchor_points
+from coverstamp.tracking.face import FaceLandmarks, face_anchor_points, warp_points
 
 PERSON_THRESHOLD = 0.5
 SILHOUETTE_GRAIN_SIGMA = 9.0
@@ -178,6 +178,47 @@ def head_side_light(
     return (1.0 - (1.0 - light_min) * smooth).astype(np.float32)
 
 
+def sticker_face(ctx: LookContext) -> np.ndarray:
+    params = ctx.assets.spec.params
+    out = plate_only(ctx)
+    mask = _window_mask(ctx)
+    if mask.any():
+        target = LabStats.from_dict(ctx.assets.stats["subject"])
+        person = color_transfer(_window(ctx), target, params["transfer_strength"], mask)
+        out = alpha_over(out, person, inner_feather(mask, params["feather_frac"] * ctx.rect.w))
+    if ctx.face is not None and ctx.assets.stickers is not None:
+        _paste_stickers(out, ctx, ctx.face)
+    return out
+
+
+def _paste_stickers(out: np.ndarray, ctx: LookContext, face: FaceLandmarks) -> None:
+    assets = ctx.assets
+    rect_origin = np.array([ctx.rect.x, ctx.rect.y], np.float32)
+    if assets.sticker_triangles is None or len(assets.face_points) == 3:
+        matrix = similarity_from_points(_cover_anchors(assets), face_anchor_points(face.points))
+        if matrix is not None:
+            matrix[:, 2] -= rect_origin
+            paste_affine(out, assets.stickers, matrix)
+        return
+    expand = assets.spec.params["face_expand"]
+    if "sticker_src" not in ctx.state:
+        ctx.state["sticker_src"] = warp_points(assets.face_points, expand)
+    dst = warp_points(face.points, expand) - rect_origin
+    used = dst[np.unique(assets.sticker_triangles)]
+    visible = Rect(*cv2.boundingRect(used)).clip(ctx.rect.w, ctx.rect.h)
+    if visible is None:
+        return
+    layer = piecewise_warp(
+        assets.stickers,
+        ctx.state["sticker_src"],
+        dst - (visible.x, visible.y),
+        assets.sticker_triangles,
+        (visible.h, visible.w),
+    )
+    region = out[visible.y : visible.y1, visible.x : visible.x1]
+    region[:] = alpha_over(region, layer[..., :3], layer[..., 3].astype(np.float32) / 255.0)
+
+
 def paper_collage(ctx: LookContext) -> np.ndarray:
     params = ctx.assets.spec.params
     out = plate_only(ctx)
@@ -260,7 +301,7 @@ LOOKS: dict[str, LookFn] = {
     "plate_only": plate_only,
     "passport_vintage": passport_vintage,
     "blur_silhouette": blur_silhouette,
-    "sticker_face": plate_only,
+    "sticker_face": sticker_face,
     "paper_collage": paper_collage,
     "ghost_profile": ghost_profile,
     "mini_tv_warm": mini_tv_warm,

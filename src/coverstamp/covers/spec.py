@@ -66,6 +66,7 @@ COVERS: dict[str, CoverSpec] = {
             "transfer_strength": 0.5,
             "feather_frac": 0.006,
             "include_tongue_letters": False,
+            "face_expand": 1.4,
         },
     ),
     "c4": CoverSpec(

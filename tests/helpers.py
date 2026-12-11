@@ -15,3 +15,14 @@ def make_hand(
     landmarks[4] = (cx - half_gap, cy)
     landmarks[8] = (cx + half_gap, cy)
     return Hand(landmarks=landmarks, score=score)
+
+
+def synthetic_face_points(center: tuple[float, float], radius: float) -> np.ndarray:
+    from coverstamp.tracking.face import FACE_OVAL
+
+    rng = np.random.default_rng(11)
+    points = np.float32(center) + rng.uniform(-0.5, 0.5, (478, 2)).astype(np.float32) * radius
+    angles = np.linspace(0.0, 2.0 * np.pi, len(FACE_OVAL), endpoint=False)
+    oval = np.stack([np.cos(angles), np.sin(angles)], axis=1) * radius
+    points[list(FACE_OVAL)] = np.float32(center) + oval.astype(np.float32)
+    return points

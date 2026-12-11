@@ -3,7 +3,12 @@ import math
 import numpy as np
 
 from coverstamp.fx.compose import paste
-from coverstamp.fx.warp import paste_affine, similarity_from_points
+from coverstamp.fx.warp import (
+    delaunay_triangles,
+    paste_affine,
+    piecewise_warp,
+    similarity_from_points,
+)
 
 
 def similarity(scale: float, degrees: float, tx: float, ty: float) -> np.ndarray:
@@ -63,3 +68,50 @@ def test_paste_affine_outside_does_nothing() -> None:
     paste_affine(out, np.full((5, 5, 4), 255, np.uint8), np.array([[1.0, 0, 50.0], [0, 1.0, 0]]))
 
     assert out.max() == 0
+
+
+def checker_rgba(size: int = 80) -> np.ndarray:
+    yy, xx = np.mgrid[:size, :size]
+    gray = np.where((yy // 8 + xx // 8) % 2 == 0, 40, 220).astype(np.uint8)
+    rgba = np.dstack([gray, 255 - gray, gray, np.full_like(gray, 255)])
+    return rgba
+
+
+SQUARE = np.array([[10.0, 10.0], [70.0, 10.0], [70.0, 70.0], [10.0, 70.0]])
+SQUARE_TRIANGLES = np.array([[0, 1, 2], [0, 2, 3]])
+
+
+def test_piecewise_warp_identity_keeps_triangle_insides() -> None:
+    rgba = checker_rgba()
+
+    out = piecewise_warp(rgba, SQUARE, SQUARE, SQUARE_TRIANGLES, (80, 80))
+
+    inside = (slice(12, 68), slice(12, 68))
+    assert np.abs(out[inside].astype(int) - rgba[inside]).max() <= 1
+    assert out[:8, :, 3].max() == 0
+    assert out[:, 72:, 3].max() == 0
+
+
+def test_piecewise_warp_translation_shifts_pattern() -> None:
+    rgba = checker_rgba()
+
+    out = piecewise_warp(rgba, SQUARE, SQUARE + (10.0, 5.0), SQUARE_TRIANGLES, (100, 100))
+
+    moved = out[5 + 14 : 5 + 66, 10 + 14 : 10 + 66].astype(int)
+    assert np.abs(moved - rgba[14:66, 14:66]).max() <= 1
+
+
+def test_piecewise_warp_clips_at_output_border() -> None:
+    out = piecewise_warp(checker_rgba(), SQUARE, SQUARE - 30.0, SQUARE_TRIANGLES, (60, 60))
+
+    assert out.shape == (60, 60, 4)
+    assert out[:35, :35, 3].min() == 255
+
+
+def test_delaunay_triangles_index_input_points() -> None:
+    points = np.array([[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0], [50.0, 50.0]])
+
+    triangles = delaunay_triangles(points)
+
+    assert triangles.shape == (4, 3)
+    assert set(np.unique(triangles)) == {0, 1, 2, 3, 4}

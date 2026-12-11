@@ -63,3 +63,25 @@ def test_missing_face_file_asks_for_prepare(tmp_path: Path) -> None:
 
     with pytest.raises(AssetsMissingError, match="c4_face.json"):
         load_assets(tmp_path, {"c4": COVERS["c4"]})
+
+
+def test_stickers_are_optional(tmp_path: Path) -> None:
+    write_fake_cache(tmp_path, "c3", (1200, 1200))
+
+    assets = load_assets(tmp_path, {"c3": COVERS["c3"]})["c3"]
+
+    assert assets.stickers is None
+    assert assets.sticker_triangles is None
+
+
+def test_load_assets_reads_stickers(tmp_path: Path) -> None:
+    write_fake_cache(tmp_path, "c3", (1200, 1200))
+    cv2.imwrite(str(tmp_path / "c3_stickers.png"), np.zeros((1200, 1200, 4), np.uint8))
+    triangles = {"triangles": [[0, 1, 2], [1, 2, 3]]}
+    (tmp_path / "c3_stickers.json").write_text(json.dumps(triangles), encoding="utf-8")
+
+    assets = load_assets(tmp_path, {"c3": COVERS["c3"]})["c3"]
+
+    assert assets.stickers is not None
+    assert assets.stickers.shape == (1200, 1200, 4)
+    assert assets.sticker_triangles.tolist() == [[0, 1, 2], [1, 2, 3]]

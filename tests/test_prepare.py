@@ -4,6 +4,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+from helpers import synthetic_face_points
 
 from coverstamp.covers.prepare import (
     CoverFileError,
@@ -12,10 +13,12 @@ from coverstamp.covers.prepare import (
     prepare_all,
     prepare_cover,
     silhouette_hex,
+    sticker_candidates,
     trail_hex,
 )
 from coverstamp.covers.spec import CoverSpec, Region
-from coverstamp.tracking.face import FaceLandmarks
+from coverstamp.fx.warp import delaunay_triangles
+from coverstamp.tracking.face import FaceLandmarks, warp_points
 
 
 def test_missing_cover_message(tmp_path: Path) -> None:
@@ -243,3 +246,100 @@ def test_element_mask_override_is_used(tmp_path: Path) -> None:
 
     assert rgba[2:6, 2:6, 3].min() == 255
     assert int((rgba[..., 3] > 0).sum()) == 16
+
+
+def skin_image(size: int = 200) -> np.ndarray:
+    rng = np.random.default_rng(8)
+    skin = np.array([120, 150, 210], np.float32)
+    return np.clip(skin + rng.normal(0, 2, (size, size, 3)), 0, 255).astype(np.uint8)
+
+
+def test_sticker_candidates_find_colored_patch_inside_area() -> None:
+    image = skin_image()
+    image[60:80, 60:80] = (200, 40, 160)
+    image[150:170, 150:170] = (200, 40, 160)
+    area = np.zeros((200, 200), np.uint8)
+    area[20:120, 20:120] = 255
+
+    candidates = sticker_candidates(image, area)
+
+    assert candidates[65:75, 65:75].min() == 255
+    assert candidates[150:170, 150:170].max() == 0
+    assert candidates[25:50, 90:115].max() == 0
+
+
+def test_sticker_candidates_ignore_skin_highlight() -> None:
+    image = np.full((200, 200, 3), (100, 125, 175), np.uint8)
+    image[60:80, 60:80] = (125, 156, 219)
+    area = np.full((200, 200), 255, np.uint8)
+
+    assert sticker_candidates(image, area).max() == 0
+
+
+def test_sticker_candidates_drop_tiny_specks() -> None:
+    image = skin_image()
+    image[60:64, 60:64] = (200, 40, 160)
+    area = np.full((200, 200), 255, np.uint8)
+
+    assert sticker_candidates(image, area).max() == 0
+
+
+class SyntheticFaceTracker:
+    def detect(self, frame: np.ndarray, ts_ms: int | None = None) -> FaceLandmarks | None:
+        return FaceLandmarks(synthetic_face_points((100.0, 100.0), 60.0))
+
+
+def sticker_spec() -> CoverSpec:
+    return CoverSpec(
+        id="cs",
+        file="cs.png",
+        look="sticker_face",
+        plate="solid:#8080FF",
+        needs_face=True,
+        face_anchors=FALLBACK,
+        params={"include_tongue_letters": False, "face_expand": 1.4},
+    )
+
+
+def prepare_stickers(tmp_path: Path, override: np.ndarray | None) -> None:
+    overrides = tmp_path / "overrides"
+    overrides.mkdir()
+    if override is not None:
+        cv2.imwrite(str(overrides / "cs_stickers_mask.png"), override)
+    prepare_cover(
+        sticker_spec(),
+        skin_image(),
+        SinglePointSegmenter(),
+        overrides,
+        tmp_path,
+        SyntheticFaceTracker(),
+    )
+
+
+def test_sticker_cover_writes_draft_and_preview(tmp_path: Path) -> None:
+    prepare_stickers(tmp_path, None)
+
+    draft = cv2.imread(str(tmp_path / "cs_stickers_draft.png"), cv2.IMREAD_GRAYSCALE)
+    preview = cv2.imread(str(tmp_path / "cs_stickers_draft_preview.png"))
+    assert draft.shape == (200, 200)
+    assert set(np.unique(draft)) <= {0, 255}
+    assert preview.shape == (200, 200, 3)
+    assert not (tmp_path / "cs_stickers.png").exists()
+
+
+def test_sticker_override_builds_rgba_and_touching_triangles(tmp_path: Path) -> None:
+    override = np.zeros((200, 200), np.uint8)
+    override[90:110, 90:110] = 255
+
+    prepare_stickers(tmp_path, override)
+
+    rgba = cv2.imread(str(tmp_path / "cs_stickers.png"), cv2.IMREAD_UNCHANGED)
+    assert rgba.shape == (200, 200, 4)
+    assert np.array_equal(rgba[..., 3], override)
+    saved = json.loads((tmp_path / "cs_stickers.json").read_text(encoding="utf-8"))["triangles"]
+    points = warp_points(synthetic_face_points((100.0, 100.0), 60.0), 1.4)
+    assert 0 < len(saved) < len(delaunay_triangles(points))
+    for triangle in saved:
+        corners = points[triangle]
+        assert corners[:, 0].max() >= 90 and corners[:, 0].min() <= 110
+        assert corners[:, 1].max() >= 90 and corners[:, 1].min() <= 110

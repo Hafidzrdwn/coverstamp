@@ -13,6 +13,29 @@ IMAGE_RIGHT_EYE = (362, 263)
 CHIN = 152
 
 
+def _indices(connections: list) -> tuple[int, ...]:
+    return tuple(sorted({index for c in connections for index in (c.start, c.end)}))
+
+
+_CONNECTIONS = vision.FaceLandmarksConnections
+FACE_OVAL = _indices(_CONNECTIONS.FACE_LANDMARKS_FACE_OVAL)
+EYES = (
+    _indices(_CONNECTIONS.FACE_LANDMARKS_LEFT_EYE),
+    _indices(_CONNECTIONS.FACE_LANDMARKS_RIGHT_EYE),
+)
+EYEBROWS = (
+    _indices(_CONNECTIONS.FACE_LANDMARKS_LEFT_EYEBROW),
+    _indices(_CONNECTIONS.FACE_LANDMARKS_RIGHT_EYEBROW),
+)
+LIPS = _indices(_CONNECTIONS.FACE_LANDMARKS_LIPS)
+NOSTRILS = (48, 64, 98, 97, 2, 326, 327, 294, 278)
+CHIN_CONTOUR = (150, 149, 176, 148, 152, 377, 400, 378, 379)
+EYE_POINTS = (33, 133, 159, 145, 362, 263, 386, 374)
+NOSE_POINTS = (168, 6, 195, 1, 2, 98, 327)
+OUTER_LIP_POINTS = (61, 291, 0, 17, 40, 270, 91, 321)
+WARP_LANDMARKS = FACE_OVAL + EYEBROWS[0] + EYEBROWS[1] + EYE_POINTS + NOSE_POINTS + OUTER_LIP_POINTS
+
+
 @dataclass
 class FaceLandmarks:
     points: np.ndarray
@@ -27,6 +50,13 @@ def face_anchor_points(points: np.ndarray) -> np.ndarray:
         ],
         np.float32,
     )
+
+
+def warp_points(points: np.ndarray, expand: float) -> np.ndarray:
+    oval = points[list(FACE_OVAL)]
+    center = oval.mean(axis=0)
+    expanded = center + expand * (oval - center)
+    return np.concatenate([points[list(WARP_LANDMARKS)], expanded]).astype(np.float32)
 
 
 class FaceTracker:

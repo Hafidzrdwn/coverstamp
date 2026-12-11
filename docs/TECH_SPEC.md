@@ -336,7 +336,7 @@ Istilah:
 **c3 `sticker_face`**: latar ungu, stiker nempel di wajah.
 1. Layer orang = crop kamera, `color_transfer` ke subject stats (strength 0.5). Feather σ 0.6% `cw`. Komposit di atas plate.
 2. Stiker: layer RGBA `c3_stickers.png` dari prepare (bagian 11.4) di-warp per segitiga (`piecewise_warp`) dari landmark wajah cover ke landmark wajah kamu, lalu ditempel. Kalau wajah kamu tidak terdeteksi, stiker tidak digambar dan cover tetap tampil tanpa error. Kalau yang tidak terdeteksi wajah di gambar cover (saat prepare), stiker ditempel memakai similarity transform dari 3 anchor cadangan.
-3. Huruf di lidah tidak ikut (`include_tongue_letters = false`).
+3. Huruf di lidah tidak ikut (`include_tongue_letters = false`). Area wajah dan titik warp diperbesar `face_expand` 1.4 (lihat 11.4).
 4. Overlay `pa`.
 
 **c4 `paper_collage`**: kolase guntingan.
@@ -444,14 +444,14 @@ Override boleh beda ukuran asal perbandingan sisinya sama dengan cover (tolerans
 Tes awal menunjukkan pemisahan stiker dari kulit secara otomatis **tidak bisa diandalkan**. Karena itu alurnya:
 
 1. Prepare membuat **draft** `cache/c3_stickers_draft.png`:
-   - Area wajah = poligon kontur wajah dari landmark.
-   - Dikurangi poligon mata, alis, bibir, dan lubang hidung.
+   - Area wajah = poligon kontur wajah dari landmark, diperbesar `face_expand` (1.4) dari pusat kontur. Barisan stiker teratas di dahi dan sebagian stiker di pipi kiri berada di luar kontur asli, jadi tanpa perbesaran stiker itu hilang.
+   - Dikurangi poligon mata, alis, bibir, dan lubang hidung. Kalau `include_tongue_letters = false`, area bibir sampai dagu (hull titik bibir + kontur dagu) ikut dikurangi supaya huruf di lidah tidak masuk.
    - Kandidat stiker = piksel dengan `|LAB − median_blur_31(LAB)|` berbobot (0.6, 1.4, 1.4) > 16, atau saturasi > 110 di luar hue kulit (2–22).
    - Lalu morfologi open 3 + close 9, dan komponen < 40 px dibuang.
 2. Hafidz membuka draft di Photopea (gratis, lewat browser), menghapus bagian kulit yang ikut terpilih, menambal stiker yang belum kena, lalu menyimpannya sebagai `overrides/c3_stickers_mask.png`. Perkiraan waktu 15–30 menit.
 3. Prepare menjalankan ulang dan menghasilkan `cache/c3_stickers.png` (RGBA dari cover + mask) serta daftar segitiga yang dipakai.
 
-`piecewise_warp` memakai subset ±70 landmark (kontur wajah, alis, mata, hidung, bibir luar), triangulasi Delaunay di titik cover, dan hanya segitiga yang beririsan dengan alpha stiker > 0. Daftar segitiga disimpan di cache supaya runtime cepat.
+`piecewise_warp` memakai subset ±75 landmark (kontur wajah, alis, 4 titik per mata, 7 titik hidung, 8 titik bibir luar) **plus 36 titik kontur wajah yang diperbesar `face_expand`**, dihitung dengan cara yang sama di wajah cover dan wajah kamera, supaya stiker di luar kontur asli tetap ikut wajah. Triangulasi Delaunay di titik cover, dan hanya segitiga yang beririsan dengan alpha stiker > 0 yang disimpan. Daftar segitiga (indeks ke susunan titik warp ini, bukan ke 478 landmark) disimpan di `cache/c3_stickers.json` supaya runtime cepat.
 
 ## 12. Transisi
 
