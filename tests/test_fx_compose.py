@@ -2,8 +2,9 @@ import time
 
 import cv2
 import numpy as np
+import pytest
 
-from coverstamp.fx.compose import alpha_over, feather, paste
+from coverstamp.fx.compose import alpha_over, feather, inner_feather, paste
 
 
 def images() -> tuple[np.ndarray, np.ndarray]:
@@ -93,3 +94,14 @@ def test_wide_feather_is_fast() -> None:
         feather(mask, 20.0)
 
     assert (time.perf_counter() - start) / 10 < 0.010
+
+
+def test_inner_feather_stays_inside_mask() -> None:
+    mask = np.zeros((40, 60), np.float32)
+    mask[:, 30:] = 1
+
+    soft = inner_feather(mask, 3.0)
+
+    assert soft[:, :30].max() == 0.0
+    assert 0.0 < soft[20, 32] < 1.0
+    assert soft[20, 50] == pytest.approx(1.0, abs=1e-3)

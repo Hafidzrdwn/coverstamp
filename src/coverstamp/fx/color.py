@@ -7,6 +7,9 @@ import numpy as np
 Triple = tuple[float, float, float]
 # Keeps a nearly flat source (one LAB unit of spread) from being stretched into noise.
 MIN_SOURCE_STD = 1.0
+# 8-bit LAB in OpenCV stores L·255/100 and a, b shifted by 128.
+LAB8_SCALE = np.array([255.0 / 100.0, 1.0, 1.0])
+LAB8_OFFSET = np.array([0.0, 128.0, 128.0])
 
 
 @dataclass(frozen=True)
@@ -46,26 +49,23 @@ def lab_stats(img: np.ndarray, mask: np.ndarray | None = None) -> LabStats:
     return LabStats(mean=_triple(lab.mean(axis=0)), std=_triple(lab.std(axis=0)))
 
 
-def from_lab(lab: np.ndarray) -> np.ndarray:
-    bgr = cv2.cvtColor(lab.astype(np.float32), cv2.COLOR_LAB2BGR)
-    return np.clip(bgr * 255.0 + 0.5, 0, 255).astype(np.uint8)
-
-
 def color_transfer(
     img: np.ndarray, target: LabStats, strength: float, mask: np.ndarray | None = None
 ) -> np.ndarray:
     if strength <= 0:
         return img.copy()
-    lab = to_lab(img)
-    pixels = lab.reshape(-1, 3)
-    if mask is not None and (mask > 0.5).any():
-        pixels = pixels[mask.reshape(-1) > 0.5]
-    source_mean = pixels.mean(axis=0)
-    source_std = np.maximum(pixels.std(axis=0), MIN_SOURCE_STD)
-    target_mean = np.array(target.mean, np.float32)
-    target_std = np.array(target.std, np.float32)
-    moved = (lab - source_mean) * (target_std / source_std) + target_mean
-    return from_lab(lab + (moved - lab) * strength)
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    inside = None if mask is None else (mask > 0.5).astype(np.uint8)
+    if inside is not None and not inside.any():
+        inside = None
+    source_mean, source_std = (v.ravel() for v in cv2.meanStdDev(lab, mask=inside))
+    target_mean = np.array(target.mean) * LAB8_SCALE + LAB8_OFFSET
+    target_std = np.array(target.std) * LAB8_SCALE
+    ratio = target_std / np.maximum(source_std, MIN_SOURCE_STD * LAB8_SCALE)
+    gain = 1.0 - strength + strength * ratio
+    offset = strength * (target_mean - ratio * source_mean)
+    affine = np.hstack([np.diag(gain), offset[:, None]]).astype(np.float32)
+    return cv2.cvtColor(cv2.transform(lab, affine), cv2.COLOR_LAB2BGR)
 
 
 def stretch_levels(
@@ -82,6 +82,15 @@ def stretch_levels(
     levels = np.arange(256, dtype=np.float32)
     lut = np.clip((levels - low) * (255.0 / max(float(high - low), 1.0)) + 0.5, 0, 255)
     return cv2.LUT(gray, lut.astype(np.uint8))
+
+
+def desaturate(img: np.ndarray, amount: float) -> np.ndarray:
+    gray = cv2.cvtColor(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    return cv2.addWeighted(img, 1.0 - amount, gray, amount, 0.0)
+
+
+def lift_blacks(img: np.ndarray, lift: float) -> np.ndarray:
+    return cv2.addWeighted(img, 1.0 - lift, img, 0.0, lift * 255.0)
 
 
 def duotone(img: np.ndarray, dark_hex: str, light_hex: str, gamma: float = 1.0) -> np.ndarray:

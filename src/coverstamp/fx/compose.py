@@ -46,3 +46,8 @@ def feather(mask: np.ndarray, sigma: float) -> np.ndarray:
     blurred = cv2.GaussianBlur(small, (0, 0), sigma / scale)
     full = cv2.resize(blurred, (padded_w, padded_h), interpolation=cv2.INTER_LINEAR)
     return np.clip(full[border : border + height, border : border + width], 0.0, 1.0)
+
+
+def inner_feather(mask: np.ndarray, sigma: float) -> np.ndarray:
+    # Keeps the whole soft edge inside the mask, so camera background never leaks out as a halo.
+    return np.clip(2.0 * feather(mask, sigma) - 1.0, 0.0, 1.0)

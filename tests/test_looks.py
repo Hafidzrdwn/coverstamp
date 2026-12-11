@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 import pytest
 
@@ -13,13 +14,16 @@ FRAME_SHAPE = (720, 1280, 3)
 
 
 def context(
-    assets: CoverAssets, mask: np.ndarray | None, frame: np.ndarray | None = None
+    assets: CoverAssets,
+    mask: np.ndarray | None,
+    frame: np.ndarray | None = None,
+    rect: Rect = RECT,
 ) -> LookContext:
     if frame is None:
         frame = np.random.default_rng(1).integers(0, 255, FRAME_SHAPE, dtype=np.uint8)
-    state = cover_state(assets, RECT)
+    state = cover_state(assets, rect)
     return LookContext(
-        frame=frame, mask=mask, face=None, rect=RECT, assets=assets, state=state, t=0.0
+        frame=frame, mask=mask, face=None, rect=rect, assets=assets, state=state, t=0.0
     )
 
 
@@ -118,3 +122,86 @@ def test_mini_tv_shows_camera_inside_photo_area(fake_assets: dict[str, CoverAsse
     center = out[photo.y + photo.h // 2, photo.x + photo.w // 2]
     assert not np.array_equal(center, assets.plate[0, 0])
     assert np.array_equal(out[2, 2], assets.plate[0, 0])
+
+
+def mask_at(x0: int, x1: int) -> np.ndarray:
+    mask = np.zeros(FRAME_SHAPE[:2], np.float32)
+    mask[150:320, x0:x1] = 1.0
+    return mask
+
+
+def test_ghost_profile_keeps_state(fake_assets: dict[str, CoverAssets]) -> None:
+    assets = fake_assets["c5"]
+    ctx = context(assets, mask_at(280, 440))
+    first = LOOKS["ghost_profile"](ctx)
+    ctx.mask = mask_at(360, 520)
+
+    second = LOOKS["ghost_profile"](ctx)
+
+    assert "trail" in ctx.state
+    assert second.shape == first.shape
+    left_behind = second[130, 110].astype(int)
+    assert left_behind[2] > assets.plate[0, 0, 2] + 40
+
+
+def test_ghost_profile_has_no_trail_while_still(fake_assets: dict[str, CoverAssets]) -> None:
+    assets = fake_assets["c5"]
+    ctx = context(assets, mask_at(280, 440))
+    LOOKS["ghost_profile"](ctx)
+
+    out = LOOKS["ghost_profile"](ctx)
+
+    assert np.array_equal(out[5:40, 5:40], ctx.state["plate"][5:40, 5:40])
+
+
+def test_night_blue_lags_behind_previous_frame(fake_assets: dict[str, CoverAssets]) -> None:
+    assets = fake_assets["c7"]
+    white = np.full(FRAME_SHAPE, 255, np.uint8)
+    black = np.zeros(FRAME_SHAPE, np.uint8)
+    lagged = context(assets, person_mask(), white)
+    LOOKS["night_blue"](lagged)
+    lagged.frame = black
+    fresh = context(assets, person_mask(), black)
+
+    after_white = LOOKS["night_blue"](lagged)[100:180, 120:200].mean()
+    without_history = LOOKS["night_blue"](fresh)[100:180, 120:200].mean()
+
+    assert after_white > without_history + 30
+
+
+def test_night_blue_body_is_pale_blue(fake_assets: dict[str, CoverAssets]) -> None:
+    white = np.full(FRAME_SHAPE, 255, np.uint8)
+
+    out = LOOKS["night_blue"](context(fake_assets["c7"], person_mask(), white))
+
+    body = out[100:180, 120:200].reshape(-1, 3).mean(axis=0)
+    assert body[0] > body[2] and body.mean() > 180
+
+
+def test_passport_vintage_softens_and_warms(fake_assets: dict[str, CoverAssets]) -> None:
+    rect = Rect(100, 50, 900, 600)
+    mask = np.zeros(FRAME_SHAPE[:2], np.float32)
+    mask[100:600, 300:900] = 1.0
+    noise = np.random.default_rng(2).integers(0, 255, FRAME_SHAPE, dtype=np.uint8)
+
+    out = LOOKS["passport_vintage"](context(fake_assets["c1"], mask, noise, rect))
+
+    assert out.shape == (600, 900, 3)
+    body = out[150:450, 300:700]
+    source = noise[200:500, 400:800]
+    assert cv2.Laplacian(body, cv2.CV_32F).var() < 0.1 * cv2.Laplacian(source, cv2.CV_32F).var()
+    lab = cv2.cvtColor(body.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    assert 5 < lab[..., 1].mean() < 14
+
+
+@pytest.mark.parametrize("cover_id", ["c1", "c5"])
+def test_body_edge_shows_no_camera_halo(fake_assets: dict[str, CoverAssets], cover_id: str) -> None:
+    assets = fake_assets[cover_id]
+    white = np.full(FRAME_SHAPE, 255, np.uint8)
+    ctx = context(assets, person_mask(), white)
+
+    out = LOOKS[assets.spec.look](ctx)
+
+    just_outside = out[100:170, 76:78].reshape(-1, 3).mean(axis=0)
+    plate = ctx.state["plate"][100:170, 76:78].reshape(-1, 3).mean(axis=0)
+    assert np.abs(just_outside - plate).max() < 5

@@ -55,7 +55,8 @@ def test_render_stacks_newer_cover_on_top(fake_assets: dict[str, CoverAssets]) -
 
     out = Renderer(fake_assets, AppConfig()).render(gray_frame(), 1.0, stack, None, None, None)
 
-    assert tuple(out[150, 150]) == tuple(fake_assets["c1"].plate[0, 0])
+    bottom_only = out[120:180, 120:180].reshape(-1, 3).mean(axis=0)
+    assert bottom_only == pytest.approx(fake_assets["c1"].plate[0, 0], abs=3)
     assert tuple(out[350, 450]) == (10, 10, 10)
 
 

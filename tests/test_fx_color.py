@@ -5,9 +5,11 @@ from coverstamp.fx.color import (
     LabStats,
     bgr_to_hex,
     color_transfer,
+    desaturate,
     duotone,
     hex_to_bgr,
     lab_stats,
+    lift_blacks,
     stretch_levels,
 )
 
@@ -136,3 +138,35 @@ def test_duotone_accepts_single_channel_luminance() -> None:
     assert np.array_equal(
         duotone(gray, "#0B0909", "#DE2127", 1.4), duotone(bgr, "#0B0909", "#DE2127", 1.4)
     )
+
+
+def test_desaturate_full_amount_gives_gray() -> None:
+    out = desaturate(noisy_image(), 1.0)
+
+    assert np.abs(out[..., 0].astype(int) - out[..., 2]).max() <= 1
+
+
+def test_desaturate_zero_amount_is_identity() -> None:
+    img = noisy_image()
+
+    assert np.array_equal(desaturate(img, 0.0), img)
+
+
+def test_desaturate_reduces_color_spread() -> None:
+    img = np.zeros((2, 2, 3), np.uint8)
+    img[:] = (0, 0, 200)
+
+    out = desaturate(img, 0.15)
+
+    assert int(out[0, 0, 2]) < 200
+    assert int(out[0, 0, 0]) > 0
+
+
+def test_lift_blacks_raises_black_and_keeps_white() -> None:
+    img = np.zeros((2, 2, 3), np.uint8)
+    img[0] = 255
+
+    out = lift_blacks(img, 0.06)
+
+    assert int(out[1, 0, 0]) == 15
+    assert int(out[0, 0, 0]) == 255

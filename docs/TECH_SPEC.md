@@ -372,6 +372,7 @@ Istilah:
   - Posisi horizontal: kalau pusat region x < 0.4 → anchor kiri (`x = nx0·cw`); kalau > 0.6 → anchor kanan (`x = nx1·cw − w_overlay`); selain itu → tengah (`x = cx·cw − w_overlay/2`). Vertikal berlaku aturan yang sama.
   - Dengan aturan ini overlay selalu berada di dalam kotak region aslinya (yang sudah di-scale), jadi tidak menabrak area foto c6.
 - **Window**: crop frame kamera dan mask di posisi rect yang sama.
+- **Feather badan selalu ke dalam**: untuk layer badan (c1, c3, c5, c8), alpha = `clip(2·feather(mask, σ) − 1, 0, 1)`. Seluruh tepi halusnya jadi berada di dalam mask, sehingga latar belakang kamera (misal jendela terang) tidak muncul sebagai halo pucat di pinggir badan. c2 tetap memakai feather biasa, karena siluetnya warna rata dan pinggirannya memang harus melebar seperti cover aslinya.
 - Rect dari `box_from_hands` selalu sudah berada di dalam frame. Kalau hasil render lebih besar dari frame (misal efek punch), `paste` meng-clip ke batas frame.
 - Kalau segmentasi belum ada (frame pertama), mask = nol, dan cover tampil sebagai plate + overlay.
 
