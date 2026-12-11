@@ -115,3 +115,13 @@ def test_color_noise_respects_mask() -> None:
 
     assert np.array_equal(out[:, 20:], img[:, 20:])
     assert out[:, :20].std() > 5.0
+
+
+def test_unmasked_grain_is_rounded_scaled_texture_noise() -> None:
+    img = np.full((40, 60, 3), 100, np.uint8)
+
+    grained = add_grain(img, 5.0, GrainTexture(np.random.default_rng(4)))
+
+    noise = GrainTexture(np.random.default_rng(4)).sample((40, 60)) * np.float32(5.0)
+    expected = img.astype(np.int16) + np.rint(noise).astype(np.int16)[..., None]
+    assert np.array_equal(grained, np.clip(expected, 0, 255).astype(np.uint8))

@@ -10,14 +10,30 @@ class GrainTexture:
     def __init__(self, rng: np.random.Generator) -> None:
         self._rng = rng
         self._noise = np.empty((0, 0), np.float32)
+        self._grain = np.empty((0, 0, 3), np.int16)
+        self._grain_sigma = 0.0
 
     def sample(self, shape: tuple[int, int]) -> np.ndarray:
+        self._grow(shape)
+        return self._window(self._noise, shape)
+
+    def sample_grain(self, shape: tuple[int, int], sigma: float) -> np.ndarray:
+        self._grow(shape)
+        if self._grain_sigma != sigma or self._grain.shape[:2] != self._noise.shape:
+            mono = np.rint(self._noise * np.float32(sigma)).astype(np.int16)
+            self._grain, self._grain_sigma = cv2.merge([mono, mono, mono]), sigma
+        return self._window(self._grain, shape)
+
+    def _grow(self, shape: tuple[int, int]) -> None:
         height, width = shape
         if self._noise.shape[0] < 2 * height or self._noise.shape[1] < 2 * width:
             self._noise = self._rng.standard_normal((2 * height, 2 * width), dtype=np.float32)
-        y = int(self._rng.integers(0, self._noise.shape[0] - height + 1))
-        x = int(self._rng.integers(0, self._noise.shape[1] - width + 1))
-        return self._noise[y : y + height, x : x + width]
+
+    def _window(self, source: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+        height, width = shape
+        y = int(self._rng.integers(0, source.shape[0] - height + 1))
+        x = int(self._rng.integers(0, source.shape[1] - width + 1))
+        return source[y : y + height, x : x + width]
 
 
 def add_grain(
@@ -25,9 +41,9 @@ def add_grain(
 ) -> np.ndarray:
     if sigma <= 0:
         return img.copy()
-    noise = texture.sample(img.shape[:2]) * sigma
-    if mask is not None:
-        noise *= mask
+    if mask is None:
+        return cv2.add(img, texture.sample_grain(img.shape[:2], sigma), dtype=cv2.CV_8U)
+    noise = texture.sample(img.shape[:2]) * sigma * mask
     noise16 = np.rint(noise).astype(np.int16)
     return cv2.add(img, cv2.merge([noise16, noise16, noise16]), dtype=cv2.CV_8U)
 

@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import cv2
@@ -8,11 +9,14 @@ from coverstamp.covers.assets import CoverAssets
 from coverstamp.covers.looks import LOOKS, LookContext
 from coverstamp.fx.color import hex_to_bgr
 from coverstamp.fx.compose import paste
-from coverstamp.geometry import Rect, overlay_rect, pad_box
+from coverstamp.geometry import Rect, is_covered, overlay_rect, pad_box
 from coverstamp.stack import CoverStack, StampedCover
 from coverstamp.tracking.face import FaceLandmarks
+from coverstamp.transitions import transition_params
 
 Overlay = tuple[np.ndarray, Rect, np.ndarray | None]
+# Looks spend their time inside cv2 and numpy, which release the GIL, so covers render side by side.
+RENDER_WORKERS = 4
 
 
 def box_thickness(frame_w: int) -> int:
@@ -40,9 +44,13 @@ def cover_state(assets: CoverAssets, rect: Rect) -> dict[str, Any]:
 
 
 class Renderer:
-    def __init__(self, assets: dict[str, CoverAssets], cfg: AppConfig) -> None:
+    def __init__(
+        self, assets: dict[str, CoverAssets], cfg: AppConfig, workers: int = RENDER_WORKERS
+    ) -> None:
         self.assets = assets
         self.box_color = cfg.box.color
+        self.transition_kind = cfg.transition.kind
+        self._pool = ThreadPoolExecutor(max_workers=workers) if workers > 1 else None
 
     def render(
         self,
@@ -54,12 +62,51 @@ class Renderer:
         box: Rect | None,
     ) -> np.ndarray:
         output = frame.copy()
-        for cover in stack.items:
-            content = self._cover_content(cover, frame, t, mask, face)
-            paste(output, content, cover.rect.x, cover.rect.y)
+        visible = _visible_covers(stack.items)
+        contents = self._contents(visible, frame, t, mask, face)
+        for cover, content in zip(visible, contents, strict=True):
+            if cover is stack.items[-1]:
+                self._paste_with_transition(output, content, cover, t)
+            else:
+                paste(output, content, cover.rect.x, cover.rect.y)
         if box is not None:
             draw_box(output, box, self.box_color, box_thickness(output.shape[1]))
         return output
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.shutdown(wait=True)
+
+    def _contents(
+        self,
+        covers: list[StampedCover],
+        frame: np.ndarray,
+        t: float,
+        mask: np.ndarray | None,
+        face: FaceLandmarks | None,
+    ) -> list[np.ndarray]:
+        def content(cover: StampedCover) -> np.ndarray:
+            return self._cover_content(cover, frame, t, mask, face)
+
+        if self._pool is None:
+            return [content(cover) for cover in covers]
+        return list(self._pool.map(content, covers))
+
+    def _paste_with_transition(
+        self, output: np.ndarray, content: np.ndarray, cover: StampedCover, t: float
+    ) -> None:
+        scale, flash = transition_params(self.transition_kind, t - cover.stamped_at)
+        if flash > 0.0:
+            content = cv2.convertScaleAbs(content, alpha=1.0 - flash, beta=255.0 * flash)
+        rect = cover.rect
+        if scale == 1.0:
+            paste(output, content, rect.x, rect.y)
+            return
+        width, height = round(rect.w * scale), round(rect.h * scale)
+        grown = cv2.resize(content, (width, height), interpolation=cv2.INTER_LINEAR)
+        x = round(rect.x + (rect.w - width) / 2)
+        y = round(rect.y + (rect.h - height) / 2)
+        paste(output, grown, x, y)
 
     def _cover_content(
         self,
@@ -77,6 +124,14 @@ class Renderer:
         for image, place, alpha in cover.state["overlays"]:
             paste(content, image, place.x, place.y, alpha)
         return content
+
+
+def _visible_covers(items: list[StampedCover]) -> list[StampedCover]:
+    return [
+        cover
+        for index, cover in enumerate(items)
+        if not is_covered(cover.rect, [later.rect for later in items[index + 1 :]])
+    ]
 
 
 def _split_alpha(image: np.ndarray, place: Rect) -> Overlay:

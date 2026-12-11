@@ -65,7 +65,9 @@ class OutputConfig:
 @dataclass
 class PerfConfig:
     seg_model: str = "landscape"
-    face_every: int = 1
+    face_every: int = 2
+    hand_scale: float = 0.5
+    seg_scale: float = 0.5
 
 
 @dataclass
@@ -133,6 +135,16 @@ def _validate_choices(config: AppConfig) -> None:
         raise ConfigError(
             f"Nilai face_every = {face_every!r} di [perf] tidak valid. "
             "Isi bilangan bulat 1 atau lebih, misal face_every = 2."
+        )
+    for key in ("hand_scale", "seg_scale"):
+        _require_scale(key, getattr(config.perf, key))
+
+
+def _require_scale(key: str, value: Any) -> None:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 < value <= 1:
+        raise ConfigError(
+            f"Nilai {key} = {value!r} di [perf] tidak valid. "
+            f"Isi angka lebih dari 0 sampai 1, misal {key} = 0.5."
         )
 
 

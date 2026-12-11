@@ -80,3 +80,88 @@ def test_cover_state_keeps_overlay_aspect(fake_assets: dict[str, CoverAssets]) -
         x0, y0, x1, y1 = pad_box(region.box)
         assert image.shape[:2] == (rect.h, rect.w)
         assert rect.w / rect.h == pytest.approx((x1 - x0) / (y1 - y0), rel=0.1)
+
+
+# These tests use covers whose looks add no random grain, so two renders can be compared.
+def render_at(
+    fake_assets: dict[str, CoverAssets], kind: str, t: float, stack: CoverStack
+) -> np.ndarray:
+    cfg = AppConfig()
+    cfg.transition.kind = kind
+    for cover in stack.items:
+        cover.state.clear()
+    return Renderer(fake_assets, cfg).render(gray_frame(), t, stack, None, None, None)
+
+
+def one_cover_stack() -> CoverStack:
+    stack = CoverStack(["c6"])
+    stack.stamp(Rect(100, 100, 400, 300), 0.0)
+    return stack
+
+
+def test_punch_grows_new_cover_from_its_center(fake_assets: dict[str, CoverAssets]) -> None:
+    stack = one_cover_stack()
+
+    fresh = render_at(fake_assets, "punch", 0.0, stack)
+    settled = render_at(fake_assets, "punch", 1.0, stack)
+
+    assert not np.array_equal(fresh[90:99, 120:480], gray_frame()[90:99, 120:480])
+    assert not np.array_equal(fresh[401:410, 120:480], gray_frame()[401:410, 120:480])
+    assert np.array_equal(fresh[:80], gray_frame()[:80])
+    assert np.array_equal(settled[90:99], gray_frame()[90:99])
+    assert np.array_equal(settled, render_at(fake_assets, "hardcut", 1.0, stack))
+
+
+def test_flash_whitens_new_cover_area(fake_assets: dict[str, CoverAssets]) -> None:
+    stack = one_cover_stack()
+
+    flashed = render_at(fake_assets, "flash", 0.0, stack).astype(np.float32)
+    plain = render_at(fake_assets, "hardcut", 0.0, stack).astype(np.float32)
+
+    inside = (slice(100, 400), slice(100, 500))
+    assert flashed[inside] == pytest.approx(0.2 * plain[inside] + 0.8 * 255, abs=1.5)
+    assert np.array_equal(flashed[500:], plain[500:])
+
+
+def test_transition_only_touches_newest_cover(fake_assets: dict[str, CoverAssets]) -> None:
+    stack = CoverStack(["c6", "c2"])
+    stack.stamp(Rect(100, 100, 400, 300), 0.0)
+    stack.stamp(Rect(700, 300, 400, 300), 5.0)
+
+    flashed = render_at(fake_assets, "flash", 5.0, stack)
+    plain = render_at(fake_assets, "hardcut", 5.0, stack)
+
+    assert np.array_equal(flashed[100:400, 100:500], plain[100:400, 100:500])
+    assert not np.array_equal(flashed[300:600, 700:1100], plain[300:600, 700:1100])
+
+
+def test_cover_hidden_under_newer_covers_is_not_rendered(
+    fake_assets: dict[str, CoverAssets],
+) -> None:
+    stack = CoverStack(["c6", "c2"])
+    stack.stamp(Rect(200, 200, 300, 200), 0.0)
+    stack.stamp(Rect(100, 100, 600, 400), 1.0)
+
+    Renderer(fake_assets, AppConfig()).render(gray_frame(), 1.0, stack, None, None, None)
+
+    assert stack.items[0].state == {}
+    assert stack.items[1].state != {}
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_parallel_render_matches_sequential(
+    fake_assets: dict[str, CoverAssets], workers: int
+) -> None:
+    def spread_stack() -> CoverStack:
+        stack = CoverStack(["c6", "c2", "c8", "c5"])
+        for index, x in enumerate((50, 300, 550, 800)):
+            stack.stamp(Rect(x, 100 + 40 * index, 400, 300), float(index))
+        return stack
+
+    renderer = Renderer(fake_assets, AppConfig(), workers=workers)
+    out = renderer.render(gray_frame(), 5.0, spread_stack(), None, None, None)
+    renderer.close()
+    reference = Renderer(fake_assets, AppConfig(), workers=1)
+    expected = reference.render(gray_frame(), 5.0, spread_stack(), None, None, None)
+
+    assert np.array_equal(out, expected)

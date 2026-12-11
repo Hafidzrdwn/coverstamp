@@ -45,3 +45,20 @@ def test_newest_item_is_last() -> None:
     assert newest.rect == Rect(10, 20, 30, 40)
     assert newest.stamped_at == 1.0
     assert newest.state == {}
+
+
+def test_upcoming_ids_include_the_next_cover() -> None:
+    stack = CoverStack(["c1", "c2", "c3"])
+    assert stack.upcoming_ids() == ["c1"]
+
+    stack.stamp(Rect(0, 0, 100, 100), 0.0)
+
+    assert stack.upcoming_ids() == ["c1", "c2"]
+
+
+def test_upcoming_ids_of_full_stack_are_the_stamped_ones() -> None:
+    stack = CoverStack(["c1", "c2"])
+    for t in (0.0, 1.0):
+        stack.stamp(Rect(0, 0, 100, 100), t)
+
+    assert stack.upcoming_ids() == ["c1", "c2"]

@@ -1,6 +1,6 @@
 import pytest
 
-from coverstamp.geometry import Rect, center_rect, cover_fit, overlay_rect, pad_box
+from coverstamp.geometry import Rect, center_rect, cover_fit, is_covered, overlay_rect, pad_box
 
 
 def test_rect_far_edges() -> None:
@@ -65,3 +65,27 @@ def test_overlay_rect_bottom_right_anchor() -> None:
 
 def test_center_rect_takes_fraction_of_frame() -> None:
     assert center_rect(1280, 720, 0.6) == Rect(256, 144, 768, 432)
+
+
+def test_rect_with_nothing_above_is_not_covered() -> None:
+    assert not is_covered(Rect(100, 100, 200, 100), [])
+
+
+def test_rect_inside_a_larger_one_is_covered() -> None:
+    assert is_covered(Rect(100, 100, 200, 100), [Rect(50, 50, 400, 300)])
+
+
+def test_rect_covered_by_two_halves_together() -> None:
+    halves = [Rect(90, 90, 120, 120), Rect(200, 80, 150, 140)]
+
+    assert is_covered(Rect(100, 100, 200, 100), halves)
+
+
+def test_one_pixel_gap_keeps_rect_visible() -> None:
+    halves = [Rect(90, 90, 110, 120), Rect(201, 80, 150, 140)]
+
+    assert not is_covered(Rect(100, 100, 200, 100), halves)
+
+
+def test_partial_overlap_is_not_covered() -> None:
+    assert not is_covered(Rect(100, 100, 200, 100), [Rect(150, 50, 400, 300)])

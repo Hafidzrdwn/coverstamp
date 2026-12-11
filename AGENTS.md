@@ -29,12 +29,12 @@ uv run coverstamp run [--source samples/me.mp4] [--config config.toml]
 | `src/coverstamp/cli.py` | subcommand `run`, `prepare`, `preview`, `download-models` |
 | `config.py` | `AppConfig` + loader `config.toml` |
 | `camera.py` | buka kamera Windows (DSHOW → MSMF) atau file video |
-| `geometry.py` | `Rect`, `pad_box`, `cover_fit`, `overlay_rect` |
-| `smoothing.py` | `OneEuroFilter`, `BoxSmoother`, `BoxHold` |
+| `geometry.py` | `Rect`, `pad_box`, `cover_fit`, `overlay_rect`, `is_covered` |
+| `smoothing.py` | `OneEuroFilter`, `BoxSmoother`, `PointsSmoother`, `BoxHold` |
 | `gestures.py` | `Hand`, `anchor_point`, `pinch_ratio`, `box_from_hands`, `PinchDetector` |
 | `triggers.py` | `TriggerMode`, `TimerTrigger`, `PinchTrigger` |
 | `stack.py` | `StampedCover`, `CoverStack` |
-| `tracking/` | wrapper MediaPipe Tasks: `HandTracker`, `PersonSegmenter`, `FaceTracker`, plus `models.py` (download/cek model) dan `clock.py` (`MonotonicMs`) |
+| `tracking/` | wrapper MediaPipe Tasks: `HandTracker`, `PersonSegmenter`, `FaceTracker`, plus `models.py` (download/cek model), `clock.py` (`MonotonicMs`), dan `trackers.py` (`Trackers`: ketiga tracker paralel + skala frame) |
 | `fx/` | fungsi gambar murni: warna, tekstur, komposit, fill, warp, jejak |
 | `covers/spec.py` | `Region`, `CoverSpec`, `COVERS`, `DEFAULT_ORDER` |
 | `covers/prepare.py` · `assets.py` | buat cache aset · load cache jadi `CoverAssets` |

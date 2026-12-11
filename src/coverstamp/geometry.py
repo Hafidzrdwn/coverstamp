@@ -1,4 +1,6 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 
 @dataclass(frozen=True)
@@ -78,3 +80,31 @@ def _anchored_start(start: float, end: float, display_len: int, size: float) -> 
 def center_rect(frame_w: int, frame_h: int, frac: float) -> Rect:
     w, h = round(frame_w * frac), round(frame_h * frac)
     return Rect((frame_w - w) // 2, (frame_h - h) // 2, w, h)
+
+
+def is_covered(rect: Rect, others: Sequence[Rect]) -> bool:
+    xs = sorted(
+        {
+            rect.x,
+            rect.x1,
+            *(_clamp(o.x, rect.x, rect.x1) for o in others),
+            *(_clamp(o.x1, rect.x, rect.x1) for o in others),
+        }
+    )
+    ys = sorted(
+        {
+            rect.y,
+            rect.y1,
+            *(_clamp(o.y, rect.y, rect.y1) for o in others),
+            *(_clamp(o.y1, rect.y, rect.y1) for o in others),
+        }
+    )
+    for x0, x1 in pairwise(xs):
+        for y0, y1 in pairwise(ys):
+            if not any(o.x <= x0 and x1 <= o.x1 and o.y <= y0 and y1 <= o.y1 for o in others):
+                return False
+    return True
+
+
+def _clamp(value: int, low: int, high: int) -> int:
+    return min(max(value, low), high)

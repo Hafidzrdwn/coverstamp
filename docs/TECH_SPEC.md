@@ -85,12 +85,14 @@ Untuk latar bersih, pilihannya: edit manual 8 gambar, atau otomatis (segmentasi 
 ## 6. Alur per frame
 
 ```
-capture → flip horizontal → HandTracker → box_from_hands → OneEuro smoothing
-       → PinchDetector → Trigger (timer|pinch) → CoverStack.stamp()
-       → PersonSegmenter (jika ada cover yang butuh) → FaceTracker (jika ada cover yang butuh)
-       → Renderer (cover dari bawah ke atas → transisi → kotak hijau)
+capture → flip horizontal
+       → Trackers: HandTracker ∥ PersonSegmenter ∥ FaceTracker (paralel di thread)
+       → box_from_hands → OneEuro smoothing → PinchDetector → Trigger (timer|pinch) → CoverStack.stamp()
+       → Renderer (cover yang kelihatan, paralel → tempel dari bawah ke atas → transisi → kotak hijau)
        → Recorder.push (CFR 30 fps)  → HUD di salinan preview → imshow
 ```
+
+`Trackers` (`tracking/trackers.py`) menjalankan ketiga tracker sekaligus untuk frame yang sama, sebelum stamp. Karena itu segmentasi dan face tracker sudah jalan kalau cover yang tampil **atau cover berikutnya** (`CoverStack.upcoming_ids()`) membutuhkannya, supaya cover yang baru di-stamp langsung punya mask dan wajah di frame pertamanya.
 
 Waktu dihitung dengan `time.perf_counter()` dalam detik (float) sejak aplikasi mulai. Timestamp MediaPipe = `int(t * 1000)` dan harus selalu naik. Kalau sama dengan sebelumnya, tambah 1.
 
@@ -112,7 +114,7 @@ coverstamp/
 │  ├─ __main__.py · cli.py · config.py · app.py
 │  ├─ geometry.py · smoothing.py · gestures.py · triggers.py · stack.py
 │  ├─ render.py · transitions.py · recorder.py · hud.py · camera.py
-│  ├─ tracking/ models.py · clock.py · hands.py · segmenter.py · face.py
+│  ├─ tracking/ models.py · clock.py · hands.py · segmenter.py · face.py · trackers.py
 │  ├─ fx/ color.py · texture.py · compose.py · fill.py · warp.py · trail.py
 │  └─ covers/ spec.py · prepare.py · assets.py · looks.py · preview.py
 └─ tests/  test_*.py (satu file per modul logika)
@@ -470,7 +472,7 @@ Draft otomatis memisahkan stiker dari kulit dengan model warna kulit wajah cover
 - `punch`: 0,16 s; scale 1.08 → 1.00 (ease-out cubic), lalu `(1.0, 0.0)`.
 - `flash`: 0,12 s; flash_alpha 0.8 → 0 linear di area cover.
 
-Scale diterapkan dari pusat rect.
+Hanya cover terbaru (`stack.items[-1]`) yang kena transisi, dengan umur = `t − stamped_at`. Scale diterapkan dari pusat rect: konten (sudah termasuk overlay) diperbesar lalu ditempel terpusat dan terpotong di tepi frame. Flash = konten dicampur ke putih dengan bobot `flash_alpha`, hanya di area cover.
 
 ## 13. Rekaman
 
@@ -487,7 +489,7 @@ Scale diterapkan dari pusat rect.
 HUD hanya muncul di preview, tidak ikut terekam.
 - Kiri atas: `● REC 00:12` (merah, hanya saat merekam) · `TIMER 4.0s` / `PINCH` · `next 2.3s` / `pending` / `done` · `3/8` · `24 fps`.
 - Kiri bawah: daftar tombol, bisa disembunyikan dengan `H`.
-- Kanan atas (saat `D` aktif): waktu per tahap (hands, seg, face, render) dalam ms.
+- Kanan atas (saat `D` aktif): waktu per tahap hands, seg, face, render, dan total dalam ms. Total = dari frame terbaca sampai rekaman di-push. Karena tracker jalan paralel, hands + seg + face bisa lebih besar daripada waktu tracking sebenarnya.
 - Penanda jari di tiap `anchor_point`: lingkaran putih kosong = jari terbuka, bulatan oranye = jari menempel (rasio < `pinch_threshold`). Penanda ini membantu melihat posisi jari walaupun tertutup cover.
 
 | Tombol | Aksi |
@@ -544,7 +546,9 @@ preset = "veryfast"
 
 [perf]
 seg_model = "landscape"   # "landscape" (cepat) atau "multiclass" (lebih halus)
-face_every = 1            # jalankan face tracker tiap N frame
+face_every = 2            # jalankan face tracker tiap N frame
+hand_scale = 0.5          # hand tracking di frame yang diperkecil (1 = ukuran asli)
+seg_scale = 0.5           # segmentasi di frame yang diperkecil, mask diperbesar lagi
 ```
 
 ## 16. Model MediaPipe
@@ -568,10 +572,15 @@ Semua tracker live memakai `RunningMode.VIDEO`. `PersonSegmenter` menghaluskan m
 - Segmentasi hanya jalan kalau ada cover yang butuh. Face tracker hanya jalan kalau c3 atau c4 sudah di-stamp.
 - Semua yang statis disimpan di `StampedCover.state` saat stamp: plate yang sudah di-resize, overlay, posisi, dan mask region.
 - Tidak boleh ada loop Python per piksel. Pakai operasi `cv2`/`numpy` yang tervektorisasi. `float32` hanya dipakai di bagian yang memang perlu.
-- Ukur dengan overlay `D` (waktu per tahap). Kalau di bawah target, urutan optimasinya:
-  1. `face_every = 2`
-  2. Hand tracking di frame 0.5× (koordinat dikali balik)
-  3. Grain memakai tekstur noise yang dibuat sekali lalu digeser acak tiap frame
+- Ukur dengan overlay `D` (waktu per tahap). Optimasi yang dipakai (Fase 11), diukur satu per satu dengan `me.mp4` dan 8 cover:
+  1. `face_every = 2`.
+  2. Hand tracking di frame `hand_scale` 0.5× (koordinat dikali balik). Hematnya kecil (±2 ms), karena model tangan mengecilkan gambar sendiri.
+  3. Grain memakai tekstur noise yang dibuat sekali lalu digeser acak tiap frame. `GrainTexture` juga menyimpan versi int16 3 channel yang sudah dikali sigma, jadi grain tanpa mask cukup satu `cv2.add` (±0,6 ms, sebelumnya 2–4 ms per cover 768×432).
+  4. Segmentasi di frame `seg_scale` 0.5×, mask di-resize balik: 14 → 5 ms, beda mask rata-rata 0,5%.
+  5. Hands, seg, dan face jalan paralel di thread pool (MediaPipe melepas GIL saat inferensi).
+  6. Cover yang tertutup penuh oleh cover-cover di atasnya (`is_covered`) tidak dirender. Cover tidak pernah bergeser, jadi cover yang tertutup tidak akan terlihat lagi.
+  7. Look dari cover yang kelihatan dihitung paralel di `RENDER_WORKERS = 4` thread, lalu ditempel berurutan dari bawah.
+- Hasil di laptop pengembangan (median, laptop di kondisi lambat dan cepat): 8 cover bertumpuk di satu tempat 5–8 fps → 15–30 fps; 8 cover tersebar 5–7 fps → 11–16 fps. Target 24 fps untuk 8 cover tersebar belum tercapai. Opsi berikutnya: pipeline (tracking frame berikutnya bersamaan dengan render frame sekarang, latensi +1 frame).
 
 ## 18. Testing
 

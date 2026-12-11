@@ -80,3 +80,14 @@ def test_unknown_seg_model_is_rejected(tmp_path: Path) -> None:
 def test_face_every_must_be_positive_integer(tmp_path: Path, value: str) -> None:
     with pytest.raises(ConfigError, match="face_every"):
         load_config(write_toml(tmp_path, f"[perf]\nface_every = {value}\n"))
+
+
+@pytest.mark.parametrize("key", ["hand_scale", "seg_scale"])
+@pytest.mark.parametrize("value", ["0", "-0.5", "1.5", "true", '"half"'])
+def test_tracking_scales_must_be_between_zero_and_one(tmp_path: Path, key: str, value: str) -> None:
+    with pytest.raises(ConfigError, match=key):
+        load_config(write_toml(tmp_path, f"[perf]\n{key} = {value}\n"))
+
+
+def test_tracking_scale_accepts_whole_one(tmp_path: Path) -> None:
+    assert load_config(write_toml(tmp_path, "[perf]\nhand_scale = 1\n")).perf.hand_scale == 1

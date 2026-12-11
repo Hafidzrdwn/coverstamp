@@ -27,6 +27,12 @@ class CoverStack:
             return None
         return self.order[len(self.items)]
 
+    def upcoming_ids(self) -> list[str]:
+        ids = [cover.cover_id for cover in self.items]
+        if self.next_cover_id is not None:
+            ids.append(self.next_cover_id)
+        return ids
+
     def stamp(self, rect: Rect, t: float) -> StampedCover | None:
         cover_id = self.next_cover_id
         if cover_id is None:
