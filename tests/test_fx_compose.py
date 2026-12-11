@@ -1,3 +1,6 @@
+import time
+
+import cv2
 import numpy as np
 
 from coverstamp.fx.compose import alpha_over, feather, paste
@@ -70,3 +73,23 @@ def test_feather_zero_sigma_is_identity() -> None:
     mask = np.random.default_rng(0).random((10, 10)).astype(np.float32)
 
     assert np.array_equal(feather(mask, 0.0), mask)
+
+
+def test_wide_feather_matches_full_resolution_blur() -> None:
+    mask = np.zeros((420, 500), np.float32)
+    mask[80:400, 150:380] = 1.0
+    exact = np.clip(cv2.GaussianBlur(mask, (0, 0), 12.5), 0, 1)
+
+    assert np.abs(feather(mask, 12.5) - exact).max() < 0.03
+
+
+def test_wide_feather_is_fast() -> None:
+    mask = np.zeros((720, 1280), np.float32)
+    mask[100:600, 300:900] = 1.0
+    feather(mask, 20.0)
+
+    start = time.perf_counter()
+    for _ in range(10):
+        feather(mask, 20.0)
+
+    assert (time.perf_counter() - start) / 10 < 0.010

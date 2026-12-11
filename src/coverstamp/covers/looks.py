@@ -8,7 +8,7 @@ import numpy as np
 from coverstamp.covers.assets import CoverAssets
 from coverstamp.fx.color import LabStats, color_transfer, duotone, hex_to_bgr, stretch_levels
 from coverstamp.fx.compose import alpha_over, feather
-from coverstamp.fx.texture import add_grain
+from coverstamp.fx.texture import GrainTexture, add_grain
 from coverstamp.geometry import Rect, cover_fit
 from coverstamp.tracking.face import FaceLandmarks
 
@@ -66,7 +66,7 @@ def blur_silhouette(ctx: LookContext) -> np.ndarray:
     out = alpha_over(plate, silhouette, alpha)
     grain_area = (alpha > params["grain_min_alpha"]).astype(np.float32)
     sigma_grain = params.get("grain_sigma", SILHOUETTE_GRAIN_SIGMA)
-    return add_grain(out, sigma_grain, _rng(ctx), grain_area)
+    return add_grain(out, sigma_grain, _grain(ctx), grain_area)
 
 
 def red_sidelight(ctx: LookContext) -> np.ndarray:
@@ -80,11 +80,11 @@ def red_sidelight(ctx: LookContext) -> np.ndarray:
     light = head_side_light(
         mask, params["light_falloff_end"], params["light_min"], params["light_head_frac"]
     )
-    lit = (levels * light[None, :, None]).astype(np.uint8)
+    lit = (levels * light[None, :]).astype(np.uint8)
     layer = duotone(lit, params["dark_hex"], params["light_hex"], params["gamma"])
     sigma = params.get("feather_frac", SIDELIGHT_SIGMA_FRAC) * ctx.rect.w
     out = alpha_over(plate, layer, feather(mask, sigma))
-    return add_grain(out, params["grain_sigma"], _rng(ctx))
+    return add_grain(out, params["grain_sigma"], _grain(ctx))
 
 
 def head_side_light(
@@ -116,8 +116,10 @@ def _window_mask(ctx: LookContext) -> np.ndarray:
     return ctx.mask[rect.y : rect.y1, rect.x : rect.x1]
 
 
-def _rng(ctx: LookContext) -> np.random.Generator:
-    return ctx.state.setdefault("rng", np.random.default_rng())
+def _grain(ctx: LookContext) -> GrainTexture:
+    if "grain" not in ctx.state:
+        ctx.state["grain"] = GrainTexture(np.random.default_rng())
+    return ctx.state["grain"]
 
 
 LOOKS: dict[str, LookFn] = {

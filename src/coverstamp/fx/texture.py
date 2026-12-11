@@ -4,15 +4,32 @@ import numpy as np
 HIGH_PASS_SIGMA = 3.0
 
 
+class GrainTexture:
+    """Unit noise made once and read at a random offset, so per-frame grain costs no RNG."""
+
+    def __init__(self, rng: np.random.Generator) -> None:
+        self._rng = rng
+        self._noise = np.empty((0, 0), np.float32)
+
+    def sample(self, shape: tuple[int, int]) -> np.ndarray:
+        height, width = shape
+        if self._noise.shape[0] < 2 * height or self._noise.shape[1] < 2 * width:
+            self._noise = self._rng.standard_normal((2 * height, 2 * width), dtype=np.float32)
+        y = int(self._rng.integers(0, self._noise.shape[0] - height + 1))
+        x = int(self._rng.integers(0, self._noise.shape[1] - width + 1))
+        return self._noise[y : y + height, x : x + width]
+
+
 def add_grain(
-    img: np.ndarray, sigma: float, rng: np.random.Generator, mask: np.ndarray | None = None
+    img: np.ndarray, sigma: float, texture: GrainTexture, mask: np.ndarray | None = None
 ) -> np.ndarray:
     if sigma <= 0:
         return img.copy()
-    noise = rng.normal(0.0, sigma, img.shape[:2]).astype(np.float32)
+    noise = texture.sample(img.shape[:2]) * sigma
     if mask is not None:
         noise *= mask
-    return np.clip(img.astype(np.float32) + noise[..., None], 0, 255).astype(np.uint8)
+    noise16 = np.rint(noise).astype(np.int16)
+    return cv2.add(img, cv2.merge([noise16, noise16, noise16]), dtype=cv2.CV_8U)
 
 
 def estimate_grain(img: np.ndarray, mask: np.ndarray | None = None) -> float:

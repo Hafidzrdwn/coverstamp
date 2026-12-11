@@ -1,12 +1,12 @@
 import numpy as np
 
-from coverstamp.fx.texture import add_grain, estimate_grain, motion_blur
+from coverstamp.fx.texture import GrainTexture, add_grain, estimate_grain, motion_blur
 
 
 def test_zero_grain_is_identical() -> None:
     img = np.random.default_rng(1).integers(0, 255, (50, 80, 3), dtype=np.uint8)
 
-    assert np.array_equal(add_grain(img, 0.0, np.random.default_rng(2)), img)
+    assert np.array_equal(add_grain(img, 0.0, GrainTexture(np.random.default_rng(2))), img)
 
 
 def test_grain_is_mono_and_masked() -> None:
@@ -14,7 +14,7 @@ def test_grain_is_mono_and_masked() -> None:
     mask = np.zeros((40, 40), np.float32)
     mask[:, 20:] = 1
 
-    out = add_grain(img, 10.0, np.random.default_rng(3), mask)
+    out = add_grain(img, 10.0, GrainTexture(np.random.default_rng(3)), mask)
 
     assert np.array_equal(out[:, :20], img[:, :20])
     assert np.array_equal(out[..., 0], out[..., 1])
@@ -54,3 +54,37 @@ def test_motion_blur_length_one_is_identity() -> None:
     img = np.random.default_rng(8).integers(0, 255, (10, 10, 3), dtype=np.uint8)
 
     assert np.array_equal(motion_blur(img, 1), img)
+
+
+def test_grain_texture_samples_unit_noise_of_requested_shape() -> None:
+    texture = GrainTexture(np.random.default_rng(9))
+
+    sample = texture.sample((120, 200))
+
+    assert sample.shape == (120, 200)
+    assert sample.dtype == np.float32
+    assert abs(float(sample.std()) - 1.0) < 0.1
+
+
+def test_grain_texture_changes_every_sample() -> None:
+    texture = GrainTexture(np.random.default_rng(10))
+
+    first = texture.sample((60, 80)).copy()
+    second = texture.sample((60, 80))
+
+    assert not np.array_equal(first, second)
+
+
+def test_grain_texture_grows_for_larger_requests() -> None:
+    texture = GrainTexture(np.random.default_rng(11))
+    texture.sample((10, 10))
+
+    assert texture.sample((300, 500)).shape == (300, 500)
+
+
+def test_grain_strength_follows_sigma() -> None:
+    img = np.full((200, 200, 3), 128, np.uint8)
+
+    out = add_grain(img, 6.0, GrainTexture(np.random.default_rng(12)))
+
+    assert abs(float(out[..., 0].std()) - 6.0) < 0.6

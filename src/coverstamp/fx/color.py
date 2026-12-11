@@ -71,21 +71,26 @@ def color_transfer(
 def stretch_levels(
     img: np.ndarray, mask: np.ndarray, low_pct: float, high_pct: float
 ) -> np.ndarray:
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
-    inside = gray[mask > 0.5]
-    if inside.size == 0:
-        return img.copy()
-    low, high = np.percentile(inside, (low_pct, high_pct))
-    stretched = np.clip((gray - low) * (255.0 / max(high - low, 1.0)) + 0.5, 0, 255)
-    return cv2.cvtColor(stretched.astype(np.uint8), cv2.COLOR_GRAY2BGR)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    inside = (mask > 0.5).astype(np.uint8)
+    histogram = cv2.calcHist([gray], [0], inside, [256], [0, 256]).ravel()
+    total = histogram.sum()
+    if total == 0:
+        return gray
+    cumulative = np.cumsum(histogram)
+    low, high = np.searchsorted(cumulative, (low_pct / 100 * total, high_pct / 100 * total))
+    levels = np.arange(256, dtype=np.float32)
+    lut = np.clip((levels - low) * (255.0 / max(float(high - low), 1.0)) + 0.5, 0, 255)
+    return cv2.LUT(gray, lut.astype(np.uint8))
 
 
 def duotone(img: np.ndarray, dark_hex: str, light_hex: str, gamma: float = 1.0) -> np.ndarray:
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
-    level = np.power(gray, gamma)[..., None]
+    gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    level = np.power(np.arange(256, dtype=np.float32) / 255.0, gamma)[:, None]
     dark = np.array(hex_to_bgr(dark_hex), np.float32)
     light = np.array(hex_to_bgr(light_hex), np.float32)
-    return np.clip(dark + (light - dark) * level + 0.5, 0, 255).astype(np.uint8)
+    lut = np.clip(dark + (light - dark) * level + 0.5, 0, 255).astype(np.uint8)
+    return cv2.LUT(cv2.merge([gray, gray, gray]), lut[:, None, :])
 
 
 def _triple(values: Any) -> Triple:

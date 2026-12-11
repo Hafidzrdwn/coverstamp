@@ -9,7 +9,7 @@ import numpy as np
 from coverstamp.covers.spec import COVERS, CoverSpec, Region
 from coverstamp.fx.color import bgr_to_hex, hex_to_bgr, lab_stats
 from coverstamp.fx.fill import normalized_fill
-from coverstamp.fx.texture import add_grain, estimate_grain
+from coverstamp.fx.texture import GrainTexture, add_grain, estimate_grain
 from coverstamp.geometry import Rect, pad_box
 from coverstamp.tracking.models import require_model
 from coverstamp.tracking.segmenter import PersonSegmenter
@@ -238,7 +238,7 @@ def _filled_plate(spec: CoverSpec, image: np.ndarray, fill_mask: np.ndarray) -> 
     background = fill_mask < 0.5
     grain = estimate_grain(image, background.astype(np.float32)) if background.any() else 0.0
     rng = np.random.default_rng(zlib.crc32(spec.id.encode()))
-    return add_grain(plate, grain, rng, alpha[..., 0])
+    return add_grain(plate, grain, GrainTexture(rng), alpha[..., 0])
 
 
 def _stats(

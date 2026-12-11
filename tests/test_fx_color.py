@@ -113,9 +113,8 @@ def test_stretch_levels_spans_full_range_inside_mask() -> None:
 
     out = stretch_levels(img, mask, 5.0, 95.0)
 
-    assert out.shape == (10, 50, 3)
+    assert out.shape == (10, 50)
     assert out.min() == 0 and out.max() == 255
-    assert np.array_equal(out[..., 0], out[..., 2])
 
 
 def test_stretch_levels_reads_percentiles_from_mask_only() -> None:
@@ -128,3 +127,12 @@ def test_stretch_levels_reads_percentiles_from_mask_only() -> None:
 
     assert out[:, 9].min() >= 240
     assert out[:, 0].max() <= 15
+
+
+def test_duotone_accepts_single_channel_luminance() -> None:
+    gray = np.tile(np.arange(256, dtype=np.uint8), (2, 1))
+    bgr = np.dstack([gray, gray, gray])
+
+    assert np.array_equal(
+        duotone(gray, "#0B0909", "#DE2127", 1.4), duotone(bgr, "#0B0909", "#DE2127", 1.4)
+    )

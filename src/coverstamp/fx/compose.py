@@ -1,13 +1,17 @@
+import math
+
 import cv2
 import numpy as np
 
 from coverstamp.geometry import Rect
 
+# A wide blur has no detail finer than ~2 px of sigma, so it can run on a smaller copy.
+FEATHER_DETAIL_SIGMA = 2.0
+
 
 def alpha_over(dst: np.ndarray, src: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    a = alpha[..., None] if alpha.ndim == 2 else alpha
-    blended = dst.astype(np.float32) + (src.astype(np.float32) - dst) * a
-    return np.clip(blended + 0.5, 0, 255).astype(np.uint8)
+    weight = np.ascontiguousarray(alpha.reshape(dst.shape[:2]), dtype=np.float32)
+    return cv2.blendLinear(dst, src, 1.0 - weight, weight)
 
 
 def paste(
@@ -30,4 +34,15 @@ def paste(
 def feather(mask: np.ndarray, sigma: float) -> np.ndarray:
     if sigma <= 0:
         return mask.copy()
-    return np.clip(cv2.GaussianBlur(mask, (0, 0), sigma), 0.0, 1.0)
+    scale = max(1, int(sigma // FEATHER_DETAIL_SIGMA))
+    if scale == 1:
+        return np.clip(cv2.GaussianBlur(mask, (0, 0), sigma), 0.0, 1.0)
+    height, width = mask.shape[:2]
+    border = scale * math.ceil(3 * sigma / scale)
+    padded = cv2.copyMakeBorder(mask, border, border, border, border, cv2.BORDER_REFLECT_101)
+    padded_h, padded_w = padded.shape[:2]
+    small_size = (max(1, padded_w // scale), max(1, padded_h // scale))
+    small = cv2.resize(padded, small_size, interpolation=cv2.INTER_AREA)
+    blurred = cv2.GaussianBlur(small, (0, 0), sigma / scale)
+    full = cv2.resize(blurred, (padded_w, padded_h), interpolation=cv2.INTER_LINEAR)
+    return np.clip(full[border : border + height, border : border + width], 0.0, 1.0)
