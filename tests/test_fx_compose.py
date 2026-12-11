@@ -11,7 +11,7 @@ from coverstamp.fx.compose import (
     inner_feather,
     paste,
     soften_alpha,
-    split_alpha_parts,
+    split_touching_parts,
 )
 
 
@@ -115,23 +115,45 @@ def test_inner_feather_stays_inside_mask() -> None:
     assert soft[20, 50] == pytest.approx(1.0, abs=1e-3)
 
 
-def test_split_alpha_parts_isolates_each_piece() -> None:
-    rgba = np.zeros((60, 60, 4), np.uint8)
-    rgba[..., :3] = 90
-    rgba[10:50, 10:15, 3] = 255
-    rgba[45:50, 10:50, 3] = 255
-    rgba[20:30, 30:40, 3] = 255
-    rgba[2:4, 55:57, 3] = 255
+def two_touching_discs() -> np.ndarray:
+    rgba = np.zeros((80, 120, 4), np.uint8)
+    cv2.circle(rgba, (40, 40), 22, (0, 0, 255, 255), -1)
+    cv2.circle(rgba, (80, 40), 18, (255, 0, 0, 255), -1)
+    return rgba
 
-    parts = split_alpha_parts(rgba, min_area=10)
 
-    assert sorted((x, y, crop.shape[:2]) for crop, x, y in parts) == [
-        (10, 10, (40, 40)),
-        (30, 20, (10, 10)),
-    ]
-    l_shape = next(crop for crop, x, _ in parts if x == 10)
-    assert l_shape[10:20, 20:30, 3].max() == 0
-    assert int((l_shape[..., 3] > 0).sum()) == 40 * 5 + 5 * 35
+def test_split_touching_parts_separates_stickers_that_touch() -> None:
+    rgba = two_touching_discs()
+
+    parts = split_touching_parts(rgba, erode_px=3, min_area=20)
+
+    assert len(parts) == 2
+    red, blue = sorted(parts, key=lambda part: part[1])
+    assert np.all(red[0][red[0][..., 3] > 0, :3] == (0, 0, 255))
+    assert np.all(blue[0][blue[0][..., 3] > 0, :3] == (255, 0, 0))
+    kept = sum(int((crop[..., 3] > 0).sum()) for crop, _, _ in parts)
+    assert kept == int((rgba[..., 3] > 0).sum())
+
+
+def test_split_touching_parts_keeps_a_small_sticker_erosion_would_remove() -> None:
+    rgba = two_touching_discs()
+    rgba[70:75, 100:105] = (0, 255, 0, 255)
+
+    parts = split_touching_parts(rgba, erode_px=3, min_area=20)
+
+    assert len(parts) == 3
+    assert any((x, y, crop.shape[:2]) == (100, 70, (5, 5)) for crop, x, y in parts)
+
+
+def test_split_touching_parts_drops_specks() -> None:
+    rgba = two_touching_discs()
+    rgba[2:4, 2:4] = 255
+
+    assert len(split_touching_parts(rgba, erode_px=3, min_area=20)) == 2
+
+
+def test_split_touching_parts_of_nothing_is_empty() -> None:
+    assert split_touching_parts(np.zeros((20, 20, 4), np.uint8), erode_px=3, min_area=20) == []
 
 
 def square_sticker() -> np.ndarray:

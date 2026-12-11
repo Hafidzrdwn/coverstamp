@@ -34,6 +34,21 @@ EYE_POINTS = (33, 133, 159, 145, 362, 263, 386, 374)
 NOSE_POINTS = (168, 6, 195, 1, 2, 98, 327)
 OUTER_LIP_POINTS = (61, 291, 0, 17, 40, 270, 91, 321)
 WARP_LANDMARKS = FACE_OVAL + EYEBROWS[0] + EYEBROWS[1] + EYE_POINTS + NOSE_POINTS + OUTER_LIP_POINTS
+MIDLINE = (10, 168, 6, 195, 1, 2, 0, 17, 152)
+OVAL_PAIRS = (
+    (338, 109), (297, 67), (332, 103), (284, 54), (251, 21), (389, 162), (356, 127), (454, 234),
+    (323, 93), (361, 132), (288, 58), (397, 172), (365, 136), (379, 150), (378, 149), (400, 176),
+    (377, 148),
+)  # fmt: skip
+BROW_PAIRS = (
+    (276, 46), (283, 53), (282, 52), (295, 65), (285, 55), (300, 70), (293, 63), (334, 105),
+    (296, 66), (336, 107),
+)  # fmt: skip
+MIRROR_PAIRS = (
+    OVAL_PAIRS
+    + BROW_PAIRS
+    + ((263, 33), (362, 133), (386, 159), (374, 145), (327, 98), (291, 61), (270, 40), (321, 91))
+)
 
 
 @dataclass
@@ -54,6 +69,22 @@ def face_anchor_points(points: np.ndarray) -> np.ndarray:
 
 def warp_points(points: np.ndarray) -> np.ndarray:
     return points[list(WARP_LANDMARKS)].astype(np.float32)
+
+
+def frontal_points(points: np.ndarray) -> np.ndarray:
+    points = np.asarray(points, np.float64)
+    midline = points[list(MIDLINE)]
+    anchor = midline.mean(axis=0)
+    _, _, axes = np.linalg.svd(midline - anchor)
+    down = axes[0] if (points[CHIN] - points[MIDLINE[0]]) @ axes[0] > 0 else -axes[0]
+    right = np.array([down[1], -down[0]])
+    across, along = (points - anchor) @ right, (points - anchor) @ down
+    left_side, right_side = (np.array(side) for side in zip(*MIRROR_PAIRS, strict=True))
+    half_gap = (across[left_side] - across[right_side]) / 2.0
+    across[left_side], across[right_side] = half_gap, -half_gap
+    along[left_side] = along[right_side] = (along[left_side] + along[right_side]) / 2.0
+    across[list(MIDLINE)] = 0.0
+    return (anchor + np.stack([across, along], axis=1)).astype(np.float32)
 
 
 def expanded_oval(points: np.ndarray, expand: float) -> np.ndarray:

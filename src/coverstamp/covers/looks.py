@@ -207,7 +207,8 @@ def _paste_stickers(out: np.ndarray, ctx: LookContext, face: FaceLandmarks) -> N
     matrix = similarity_from_points(ctx.state["sticker_src"], dst)
     if matrix is None:
         return
-    sprites = _sticker_sprites(ctx.state, assets.sticker_parts, matrix[:, :2])
+    linear = matrix[:, :2] * assets.spec.params["sticker_scale"]
+    sprites = _sticker_sprites(ctx.state, assets.sticker_parts, linear)
     for part, (color, alpha, pivot) in zip(assets.sticker_parts, sprites, strict=True):
         x, y = np.round(part.weights @ dst[part.triangle] - pivot).astype(int)
         paste(out, color, int(x), int(y), alpha)
@@ -244,12 +245,20 @@ def paper_collage(ctx: LookContext) -> np.ndarray:
         if "paper" not in ctx.state:
             ctx.state["paper"] = _solid(out, params["paper_hex"])
         out = cv2.copyTo(ctx.state["paper"], _paper_mask(ctx, body).astype(np.uint8), out)
-        person = contrast(_window(ctx), params["contrast"], body)
+        cutout = _inset(body, params["body_inset_frac"] * ctx.frame.shape[1])
+        person = contrast(_window(ctx), params["contrast"], cutout)
         person = add_color_noise(person, params["print_noise_sigma"], _grain(ctx))
-        out = cv2.copyTo(person, body, out)
+        out = cv2.copyTo(person, cutout, out)
     if ctx.face is not None:
         _paste_face_elements(out, ctx, ctx.face)
     return out
+
+
+def _inset(body: np.ndarray, radius_px: float) -> np.ndarray:
+    # The camera mask runs a few pixels past the body, and a hard cut would show that wall rim.
+    radius = max(1, round(radius_px))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+    return cv2.erode(body, kernel)
 
 
 def _paper_mask(ctx: LookContext, body: np.ndarray) -> np.ndarray:

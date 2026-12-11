@@ -102,6 +102,7 @@ Setelan lain, seperti mode awal, interval timer, dan performa, juga ada di `conf
 | `File cover belum lengkap` | Taruh gambar di `assets/covers/` sesuai nama di atas |
 | `Aset cover ... belum ada` | `uv run coverstamp prepare` |
 | Preview patah-patah | Pasang charger: tanpa charger laptop bisa 2× lebih lambat. Tekan `D` untuk melihat tahap yang lambat. Durasi video tetap sama dengan waktu nyata walaupun fps turun. Setelan `[perf]` di `config.toml` bisa membantu |
+| Benda di belakang (kipas, hiasan) ikut muncul di cover | Benda yang terpisah dari badanmu sudah dibuang otomatis. Kalau masih muncul, biasanya karena tanganmu tepat di depan benda itu, jadi geser sedikit, atau rekam dengan latar yang lebih polos |
 
 ## Untuk pengembang
 

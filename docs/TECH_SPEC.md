@@ -118,7 +118,7 @@ coverstamp/
 │  ├─ geometry.py · smoothing.py · gestures.py · triggers.py · stack.py
 │  ├─ render.py · transitions.py · recorder.py · hud.py · camera.py
 │  ├─ tracking/ models.py · clock.py · hands.py · segmenter.py · face.py · trackers.py · pipeline.py
-│  ├─ fx/ color.py · texture.py · compose.py · fill.py · warp.py · trail.py
+│  ├─ fx/ color.py · texture.py · compose.py · fill.py · warp.py · trail.py · mask.py · layout.py
 │  └─ covers/ spec.py · prepare.py · assets.py · looks.py · preview.py
 └─ tests/  test_*.py (satu file per modul logika)
 ```
@@ -346,13 +346,13 @@ Istilah:
 
 **c3 `sticker_face`**: latar ungu, stiker nempel di wajah.
 1. Layer orang = crop kamera, `color_transfer` ke subject stats (strength 0.5). Feather σ 0.6% `cw`. Komposit di atas plate.
-2. Stiker: tiap stiker dari `c3_stickers.png` (bagian 11.4) **ditempel utuh**: posisinya ikut titik wajahmu (barycentric di segitiga mesh wajah), sedangkan skala dan rotasinya satu similarity untuk semua stiker. Semua stiker selalu berada di dalam kontur wajahmu, jadi menempel di kulit, tidak di rambut atau latar. Bentuk stiker tidak pernah gepeng atau melar, walaupun pose wajah di cover (menoleh) beda dengan wajahmu. Kalau wajah kamu tidak terdeteksi, stiker tidak digambar dan cover tetap tampil tanpa error. Kalau yang tidak terdeteksi wajah di gambar cover (saat prepare), stiker ditempel memakai similarity transform dari 3 anchor cadangan.
-3. Huruf di lidah tidak ikut (`include_tongue_letters = false`). Area wajah untuk draft stiker diperbesar `face_expand` 1.4, dan ujung terluar tiap stiker paling jauh `sticker_max_radius` 1.0 × jarak pusat wajah ke kontur (lihat 11.4).
+2. Stiker: tiap stiker dari `c3_stickers.png` (bagian 11.4) **ditempel utuh**: posisinya ikut titik wajahmu (barycentric di segitiga mesh wajah), sedangkan skala dan rotasinya satu similarity untuk semua stiker. Stiker disebar rata di wajah dengan jarak di antaranya (tidak menggerombol), tidak menutupi mata dan mulut, dan selalu berada di dalam kontur wajahmu, jadi menempel di kulit, tidak di rambut atau latar. Bentuk stiker tidak pernah gepeng atau melar, walaupun pose wajah di cover (menoleh) beda dengan wajahmu. Kalau wajah kamu tidak terdeteksi, stiker tidak digambar dan cover tetap tampil tanpa error. Kalau yang tidak terdeteksi wajah di gambar cover (saat prepare), stiker ditempel memakai similarity transform dari 3 anchor cadangan.
+3. Huruf di lidah tidak ikut (`include_tongue_letters = false`). Area wajah untuk draft stiker diperbesar `face_expand` 1.4. Tata letak memakai `sticker_max_radius` 0.92, `sticker_gap` 0.03, dan `sticker_scale` 1.25 (lihat 11.4).
 4. Overlay `pa`.
 
 **c4 `paper_collage`**: kolase guntingan.
 1. Plate putih `#FEFDF9`.
-2. Pinggiran kertas: mask di-threshold 0.5, di-dilate 0.8% `cw`, lalu tepinya diberi noise (jagged) dan diisi `#FBF9F4`. Badanmu ditempel di atasnya.
+2. Pinggiran kertas: mask di-threshold 0.5, di-dilate 0.8% `cw`, lalu tepinya diberi noise (jagged) dan diisi `#FBF9F4`. Badanmu ditempel di atasnya, dipotong `body_inset_frac` 0.4% lebar frame ke dalam dari tepi mask. Kenapa: mask kamera melebar beberapa piksel melewati badan, dan potongan keras c4 memperlihatkan pinggiran itu sebagai garis tembok biru di sekeliling kepala.
 3. Tekstur cetak di badan: noise warna σ 10, kontras +10%.
 4. Elemen `eye_strip`, `banana`, `heart` (RGBA dari prepare) ditempatkan dengan **similarity transform** (`cv2.estimateAffinePartial2D`) dari 3 anchor wajah cover (pusat mata kiri, pusat mata kanan, dagu) ke 3 titik yang sama di wajah kamu. Transform yang sama berlaku untuk ketiga elemen, jadi hati ikut posisi wajah. Kalau wajah tidak terdeteksi, elemen tidak digambar.
 5. Overlay `title`.
@@ -386,6 +386,7 @@ Istilah:
 - **Feather badan selalu ke dalam**: untuk layer badan (c1, c3, c5, c8), alpha = `clip(2·feather(mask, σ) − 1, 0, 1)`. Seluruh tepi halusnya jadi berada di dalam mask, sehingga latar belakang kamera (misal jendela terang) tidak muncul sebagai halo pucat di pinggir badan. c2 tetap memakai feather biasa, karena siluetnya warna rata dan pinggirannya memang harus melebar seperti cover aslinya.
 - Rect dari `box_from_hands` selalu sudah berada di dalam frame. Kalau hasil render lebih besar dari frame (misal efek punch), `paste` meng-clip ke batas frame.
 - Kalau segmentasi belum ada (frame pertama), mask = nol, dan cover tampil sebagai plate + overlay.
+- **Mask orang selalu utuh** (`solid_person`, dipakai di `Trackers` dan preview, sebelum mask diperbesar). Model segmentasi sering ikut menandai benda di belakang sebagai orang (di rekaman: kipas dinding dan hiasan oranye), dan potongan-potongan itu muncul di c2, c4, c7, dan c8 sebagai bercak yang berkedip. Karena itu mask di-threshold 0.5 lalu dicari konturnya. Yang dipertahankan hanya bagian terbesar, ditambah bagian lain yang menyentuh tepi bawah frame dengan luas ≥ 5% bagian terbesar (lengan yang terpotong frame). Lubang di dalam badan yang luasnya ≤ 0,4% frame diisi penuh (noise, misal di baju hitam). Lubang yang lebih besar tetap terbuka, karena itu celah asli, misal antara lengan dan badan. Tepi halus mask dipertahankan sampai 1% lebar frame di sekitar bagian yang dipertahankan. Batasnya: kalau tanganmu tepat di depan benda itu, mask-nya menyambung dan benda itu ikut.
 
 ## 11. Persiapan aset (`coverstamp prepare`)
 
@@ -466,10 +467,15 @@ Draft otomatis memisahkan stiker dari kulit dengan model warna kulit wajah cover
 3. Prepare menjalankan ulang dan menghasilkan `cache/c3_stickers.png` (RGBA dari cover + mask).
 
 **Penempatan stiker.** Titik warp = subset ±75 landmark (kontur wajah, alis, 4 titik per mata, 7 titik hidung, 8 titik bibir luar), dihitung dengan cara yang sama di wajah cover dan wajah kamera.
-- Saat aset dimuat: alpha `c3_stickers.png` dipecah per komponen terhubung (stiker yang saling menempel jadi satu potongan). Komponen < 20 px (bintik sisa) dibuang. Untuk tiap potongan dicatat pusatnya, titik jangkarnya, segitiga Delaunay titik warp cover yang memuat jangkar itu, dan bobot barycentric-nya.
-- Titik jangkar = pusat potongan, kecuali kalau ujung terluarnya (piksel terjauh searah garis dari pusat kontur wajah ke pusat potongan) melewati `sticker_max_radius` × jarak pusat wajah ke kontur di arah itu. Dalam hal itu potongan digeser ke arah pusat wajah sampai ujung terluarnya tepat di batas (`pull_inside`). Kenapa: wajah di cover menoleh dan dahinya tinggi, jadi 11 dari 20 potongan berpusat di luar kontur wajah cover. Dulu potongan itu ditempatkan lewat titik kontur yang diperbesar, dan di wajah dengan dahi lebih pendek jatuhnya di rambut, latar, dan leher (terlihat mengambang). Batas 1.0 dipilih dari perbandingan visual: 0.85 dan 0.95 membuat kumpulan stiker dahi turun menutupi mata.
+- Saat aset dimuat, alpha `c3_stickers.png` dipecah per stiker (`split_touching_parts`). Stiker yang saling menempel dipisah: mask dikikis 1,4% lebar wajah cover (±3 px di cover 1200 px), tiap sisa inti jadi bibit, lalu watershed di warna cover membagi piksel ke bibit terdekat di sepanjang tepi warna stiker. Stiker kecil yang hilang saat dikikis tetap jadi potongan sendiri. Potongan < 20 px, atau yang radius setaranya (√(luas/π)) < 2% lebar wajah, dibuang karena terlihat seperti kotoran, bukan stiker.
+- **Tata letak di wajah frontal** (`frontal_points`). Wajah di cover menoleh dan miring, jadi kalau stiker dipetakan apa adanya, pipi yang menjauh (sempit di cover) jadi jarang dan pipi lain penuh sesak. Karena itu landmark cover dibuat frontal dulu: sumbu tengah wajah dicari dari 9 titik garis tengah (dahi, batang hidung, bibir, dagu) lalu ditegakkan. Tiap pasangan titik kiri–kanan (`MIRROR_PAIRS`: kontur, alis, mata, cuping hidung, sudut dan tepi bibir) diberi jarak rata-rata kedua sisi dari sumbu dan tinggi rata-rata, dan titik garis tengah diletakkan tepat di sumbu.
+- Posisi awal tiap stiker = pusatnya di cover, dipindah ke wajah frontal dengan bobot barycentric yang sama.
+- **Ruang stiker** = kontur wajah frontal yang diperkecil ke `sticker_max_radius` (0.92) dari pusatnya, dikurangi mata (hull 4 titik mata, dilebarkan 5% lebar wajah) dan mulut (hull 8 titik bibir luar, dilebarkan 7% lebar wajah). 0.92 menjaga barisan dahi tetap di kulit, tidak naik ke garis rambut.
+- **Menyebar** (`spread_stickers`): 40 putaran Lloyd berbobot (power diagram, bobot = radius²): tiap stiker pindah ke titik berat sel ruangnya, jadi stiker besar dapat sel lebih luas dan semua stiker tersebar rata ke dahi, kedua pipi, hidung, dan dagu. Lalu stiker yang masih berdekatan didorong menjauh sampai jarak pusat ≥ radius₁ + radius₂ + `sticker_gap` (3% lebar wajah). Yang kecil bergeser lebih jauh. Setiap langkah, stiker yang ujung terluarnya (piksel terjauh dari pusatnya) keluar dari ruang didorong masuk lagi. Radius dan ujung terluar dihitung setelah dikali `sticker_scale`.
+- Jangkar tiap stiker = posisi hasil sebaran, disimpan sebagai segitiga Delaunay titik warp frontal dan bobot barycentric-nya. Kenapa diubah: dulu tiap potongan memakai posisi aslinya di cover dan hanya ditarik masuk kalau keluar kontur. Di rekaman, stiker dahi dan pipi kanan menggerombol sampai tumpang tindih, sedangkan pipi kiri hampir kosong.
+- `sticker_scale` 1.25: setelah tersebar dengan jarak, stiker ukuran asli terlihat terlalu kecil dan jarang. 1.4 sudah kembali terlihat sesak.
 - Tiap potongan juga diberi pinggiran 5 px dan dirapikan: alpha dilembutkan ke luar (blur σ 0,7; bagian dalam stiker tetap utuh, warna stiker diteruskan ke pinggiran baru), lalu diberi bayangan jatuh tipis (geser (1, 2) px, blur σ 1,5, opasitas 0,35) supaya stiker terlihat menempel di kulit.
-- Tiap frame: satu similarity least squares dari semua titik warp cover ke titik warp wajahmu memberi skala dan rotasi. Pusat tiap potongan = bobot barycentric yang sama di segitiga wajahmu.
+- Tiap frame: satu similarity least squares dari semua titik warp cover ke titik warp wajahmu memberi skala dan rotasi, lalu skalanya dikali `sticker_scale`. Pusat tiap potongan = bobot barycentric jangkarnya di segitiga wajahmu.
 - Hasil skala dan putar tiap potongan (`warp_sprite`) disimpan di state cover dan dipakai ulang selama skala berubah < 2% dan putaran < 1,5°. Potongan ditempel di posisi piksel bulat dengan `paste`, jadi tiap frame cuma ada blending kecil per stiker.
 - Kenapa bukan warp per segitiga: wajah di c3 menoleh, jadi warp per segitiga ke wajah yang menghadap depan membuat stiker di satu pipi gepeng dan di pipi lain melar sampai keluar wajah.
 
@@ -573,7 +579,7 @@ pipeline = true           # tracking frame berikutnya jalan saat frame ini diren
 
 URL resmi ada di halaman MediaPipe Solutions (ai.google.dev/edge/mediapipe). Per Desember 2026 halaman itu menautkan ke Hugging Face dengan pola `https://huggingface.co/litert-community/<repo>/resolve/main/<file>` (pola lama `storage.googleapis.com/mediapipe-models/...` masih aktif dengan isi file yang sama, tapi tidak dipakai). Daftar URL-nya ada di `tracking/models.py`. **Agent wajib memverifikasi URL** dari dokumentasi resmi sebelum menuliskannya ke kode, lalu menguji downloadnya. Kalau model tidak ada saat `run` atau `prepare`, tampilkan pesan "jalankan `uv run coverstamp download-models`".
 
-Semua tracker live memakai `RunningMode.VIDEO`. `PersonSegmenter` menghaluskan mask antar frame: `mask = 0.6·baru + 0.4·sebelumnya`. Cara membaca mask orang: cek jumlah confidence mask dari model. Kalau 1, itu probabilitas orang. Kalau ≥ 2, indeks 0 adalah background, jadi `person = 1 − mask[0]`.
+Semua tracker live memakai `RunningMode.VIDEO`. `PersonSegmenter` menghaluskan mask antar frame: `mask = 0.6·baru + 0.4·sebelumnya`. Setelah itu `Trackers` membersihkannya dengan `solid_person` (bagian 10.4). Model `multiclass` sudah dicoba untuk masalah benda di belakang, tapi butuh ±130 ms per frame (landscape ±7 ms), jadi tidak dipakai sebagai default. Cara membaca mask orang: cek jumlah confidence mask dari model. Kalau 1, itu probabilitas orang. Kalau ≥ 2, indeks 0 adalah background, jadi `person = 1 − mask[0]`.
 
 ## 17. Performa
 
@@ -590,6 +596,7 @@ Semua tracker live memakai `RunningMode.VIDEO`. `PersonSegmenter` menghaluskan m
   6. Cover yang tertutup penuh oleh cover-cover di atasnya (`is_covered`) tidak dirender. Cover tidak pernah bergeser, jadi cover yang tertutup tidak akan terlihat lagi.
   7. Look dari cover yang kelihatan dihitung paralel di `RENDER_WORKERS = 4` thread, lalu ditempel berurutan dari bawah.
   8. Pipeline (bagian 6): tracking frame berikutnya jalan bersamaan dengan render frame sekarang. Diukur bergantian per blok 40 frame: 8 cover tersebar 160 → 106 ms per frame (+50% fps), 8 cover bertumpuk 105 → 81 ms (+30%), di laptop yang sedang tidak dicas.
+  9. `solid_person` memakai kontur (`findContours` + `drawContours`), bukan label per piksel: ±2,3 ms per mask 640×360 dengan laptop tidak dicas (versi label 7–20 ms). Jalannya di thread segmentasi, jadi tidak menambah waktu render.
 - Hasil di laptop pengembangan, sebelum pipeline (median, kondisi lambat dan cepat): 8 cover bertumpuk 5–8 fps → 15–30 fps; 8 cover tersebar 5–7 fps → 11–16 fps. Pipeline menambah ±50% untuk cover tersebar. Laptop yang tidak dicas bisa 2× lebih lambat, jadi rekam dengan charger terpasang.
 
 ## 18. Testing

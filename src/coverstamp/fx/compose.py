@@ -53,14 +53,48 @@ def inner_feather(mask: np.ndarray, sigma: float) -> np.ndarray:
     return np.clip(2.0 * feather(mask, sigma) - 1.0, 0.0, 1.0)
 
 
-def split_alpha_parts(rgba: np.ndarray, min_area: int) -> list[tuple[np.ndarray, int, int]]:
-    opaque = (rgba[..., 3] > 0).astype(np.uint8)
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(opaque, connectivity=8)
+Part = tuple[np.ndarray, int, int]
+
+
+def split_touching_parts(rgba: np.ndarray, erode_px: int, min_area: int) -> list[Part]:
+    opaque = rgba[..., 3] > 0
+    if not opaque.any():
+        return []
+    seeds = _part_seeds(opaque, erode_px, min_area)
+    background = int(seeds.max()) + 1
+    markers = np.where(opaque, seeds, background).astype(np.int32)
+    labels = cv2.watershed(np.ascontiguousarray(rgba[..., :3]), markers)
+    labels = np.where(opaque & (labels > 0) & (labels < background), labels, 0)
+    seams = opaque & (labels == 0)
+    if seams.any():
+        grown = cv2.dilate(labels.astype(np.float32), np.ones((3, 3), np.uint8))
+        labels[seams] = grown[seams].astype(labels.dtype)
+    return _crop_labels(rgba, labels, min_area)
+
+
+def _part_seeds(opaque: np.ndarray, erode_px: int, min_area: int) -> np.ndarray:
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * erode_px + 1, 2 * erode_px + 1))
+    core = cv2.erode(opaque.astype(np.uint8), kernel)
+    count, cores, stats, _ = cv2.connectedComponentsWithStats(core, connectivity=8)
+    big_enough = stats[:, cv2.CC_STAT_AREA] >= min_area
+    big_enough[0] = False
+    renumber = np.zeros(count, np.int32)
+    renumber[big_enough] = np.arange(1, int(big_enough.sum()) + 1)
+    seeds = renumber[cores]
+    _, pieces = cv2.connectedComponents(opaque.astype(np.uint8), connectivity=8)
+    unseeded = opaque & ~np.isin(pieces, np.unique(pieces[seeds > 0]))
+    seeds[unseeded] = pieces[unseeded] + int(seeds.max())
+    return seeds
+
+
+def _crop_labels(rgba: np.ndarray, labels: np.ndarray, min_area: int) -> list[Part]:
     parts = []
-    for index in range(1, count):
-        x, y, width, height, area = (int(v) for v in stats[index])
-        if area < min_area:
+    for index in np.unique(labels[labels > 0]):
+        rows, cols = np.nonzero(labels == index)
+        if len(rows) < min_area:
             continue
+        x, y = int(cols.min()), int(rows.min())
+        height, width = int(rows.max()) + 1 - y, int(cols.max()) + 1 - x
         crop = rgba[y : y + height, x : x + width].copy()
         crop[..., 3][labels[y : y + height, x : x + width] != index] = 0
         parts.append((crop, x, y))

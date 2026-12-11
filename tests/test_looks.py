@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 import pytest
-from helpers import synthetic_face_points
+from helpers import frontal_face_points
 
 from coverstamp.covers.assets import CoverAssets, build_sticker_parts
 from coverstamp.covers.looks import LOOKS, LookContext, head_side_light
@@ -9,7 +9,7 @@ from coverstamp.covers.spec import COVERS
 from coverstamp.fx.color import hex_to_bgr
 from coverstamp.geometry import Rect
 from coverstamp.render import cover_state
-from coverstamp.tracking.face import FaceLandmarks
+from coverstamp.tracking.face import FaceLandmarks, warp_points
 
 RECT = Rect(200, 100, 320, 240)
 FRAME_SHAPE = (720, 1280, 3)
@@ -296,28 +296,40 @@ STICKER_BGR = (255, 0, 255)
 
 
 def with_stickers(assets: CoverAssets) -> CoverAssets:
-    points = synthetic_face_points((150.0, 120.0), 60.0)
+    points = frontal_face_points((150.0, 120.0), 60.0)
     stickers = np.zeros((300, 300, 4), np.uint8)
     stickers[100:120, 130:160] = (*STICKER_BGR, 255)
-    max_radius = assets.spec.params["sticker_max_radius"]
+    params = assets.spec.params
     assets.face_points = points
     assets.stickers = stickers
-    assets.sticker_parts = build_sticker_parts(stickers, points, max_radius)
+    assets.sticker_parts = build_sticker_parts(
+        stickers,
+        points,
+        params["sticker_max_radius"],
+        params["sticker_scale"],
+        params["sticker_gap"],
+    )
     return assets
 
 
-def test_sticker_face_follows_face(fake_assets: dict[str, CoverAssets]) -> None:
+def test_sticker_face_pastes_each_sticker_whole_at_its_face_anchor(
+    fake_assets: dict[str, CoverAssets],
+) -> None:
     assets = with_stickers(fake_assets["c3"])
     ctx = context(assets, person_mask())
     ctx.face = FaceLandmarks(assets.face_points + np.float32((RECT.x, RECT.y)))
 
     out = LOOKS["sticker_face"](ctx)
 
-    painted = np.all(out == STICKER_BGR, axis=2)
-    assert painted[102:118, 132:158].all()
-    rows, cols = np.nonzero(painted)
-    assert rows.min() >= 99 and rows.max() <= 120
-    assert cols.min() >= 129 and cols.max() <= 160
+    assert assets.sticker_parts is not None
+    part = assets.sticker_parts[0]
+    anchor = part.weights @ warp_points(assets.face_points)[part.triangle]
+    scale = assets.spec.params["sticker_scale"]
+    rows, cols = np.nonzero(np.all(out == STICKER_BGR, axis=2))
+    assert (cols.min() + cols.max()) / 2 == pytest.approx(anchor[0], abs=1.5)
+    assert (rows.min() + rows.max()) / 2 == pytest.approx(anchor[1], abs=1.5)
+    assert cols.max() + 1 - cols.min() == pytest.approx(30 * scale, abs=2)
+    assert rows.max() + 1 - rows.min() == pytest.approx(20 * scale, abs=2)
 
 
 def test_sticker_face_uses_anchors_when_cover_face_was_not_found(
@@ -372,3 +384,16 @@ def test_sticker_face_rewarps_stickers_when_face_grows(
     large = np.all(LOOKS["sticker_face"](ctx) == STICKER_BGR, axis=2).sum()
 
     assert large > 1.8 * small
+
+
+def test_paper_collage_cuts_the_body_inside_the_mask_edge(
+    fake_assets: dict[str, CoverAssets],
+) -> None:
+    frame = np.full(FRAME_SHAPE, (255, 120, 0), np.uint8)
+    frame[153:317, 283:437] = 90
+
+    out = LOOKS["paper_collage"](context(fake_assets["c4"], person_mask(), frame)).astype(int)
+
+    wall = out[..., 0] - out[..., 2] > 100
+    assert not wall.any()
+    assert out[100:180, 120:200].mean() == pytest.approx(90, abs=4)

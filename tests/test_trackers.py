@@ -91,6 +91,26 @@ def test_mask_is_segmented_small_but_returned_at_frame_size() -> None:
     assert tracked.mask.shape == (720, 1280)
 
 
+class PersonAndFanSegmenter(FakeSegmenter):
+    def segment(self, frame: np.ndarray, ts_ms: int | None = None) -> np.ndarray:
+        height, width = frame.shape[:2]
+        mask = np.zeros((height, width), np.float32)
+        mask[height // 2 :, width // 3 : 2 * width // 3] = 1.0
+        mask[: height // 8, : width // 8] = 1.0
+        return mask
+
+
+def test_mask_keeps_only_the_person() -> None:
+    trackers = make_trackers()
+    trackers.segmenter = PersonAndFanSegmenter()
+
+    tracked = trackers.track(FRAME, 0.0, need_seg=True, need_face=False)
+
+    assert tracked.mask is not None
+    assert not tracked.mask[:80, :140].any()
+    assert tracked.mask[400:, 450:830].all()
+
+
 def test_segmentation_is_skipped_and_reset_when_not_needed() -> None:
     trackers = make_trackers()
 

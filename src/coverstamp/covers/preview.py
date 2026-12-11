@@ -9,6 +9,7 @@ from coverstamp.camera import FRAME_SIZE
 from coverstamp.config import AppConfig, TransitionConfig
 from coverstamp.covers.assets import CACHE_DIR, CoverAssets, load_assets
 from coverstamp.covers.spec import COVERS
+from coverstamp.fx.mask import solid_person
 from coverstamp.geometry import center_rect, cover_fit
 from coverstamp.render import Renderer
 from coverstamp.stack import CoverStack
@@ -37,7 +38,7 @@ def render_preview(
         model = require_model(MODELS_DIR, SEG_MODEL_FILES[cfg.perf.seg_model])
         segmenter = PersonSegmenter(model, "image")
         try:
-            mask = segmenter.segment(frame)
+            mask = solid_person(segmenter.segment(frame))
         finally:
             segmenter.close()
     face = None

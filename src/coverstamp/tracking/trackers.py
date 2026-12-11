@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from coverstamp.config import PerfConfig
+from coverstamp.fx.mask import solid_person
 from coverstamp.gestures import Hand
 from coverstamp.smoothing import PointsSmoother
 from coverstamp.tracking.clock import MonotonicMs
@@ -94,6 +95,7 @@ class Trackers:
     def _mask(self, frame: np.ndarray, t: float) -> np.ndarray:
         scale = self.perf.seg_scale
         mask = self.segmenter.segment(_shrink(frame, scale), self._clocks["seg"].next(t))
+        mask = solid_person(mask)
         if scale == 1:
             return mask
         return cv2.resize(mask, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_LINEAR)

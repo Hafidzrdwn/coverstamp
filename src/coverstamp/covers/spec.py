@@ -67,7 +67,9 @@ COVERS: dict[str, CoverSpec] = {
             "feather_frac": 0.006,
             "include_tongue_letters": False,
             "face_expand": 1.4,
-            "sticker_max_radius": 1.0,
+            "sticker_max_radius": 0.92,
+            "sticker_scale": 1.25,
+            "sticker_gap": 0.03,
         },
     ),
     "c4": CoverSpec(
@@ -87,6 +89,7 @@ COVERS: dict[str, CoverSpec] = {
             "paper_hex": "#FBF9F4",
             "mask_threshold": 0.5,
             "paper_dilate_frac": 0.008,
+            "body_inset_frac": 0.004,
             "print_noise_sigma": 10.0,
             "contrast": 1.10,
         },
