@@ -9,10 +9,9 @@ from coverstamp.covers.assets import CoverAssets
 from coverstamp.fx.color import (
     LabStats,
     color_transfer,
-    desaturate,
+    contrast,
     duotone,
     hex_to_bgr,
-    lift_blacks,
     stretch_levels,
 )
 from coverstamp.fx.compose import alpha_over, feather, inner_feather
@@ -60,7 +59,7 @@ def passport_vintage(ctx: LookContext) -> np.ndarray:
         window = cv2.resize(_window(ctx), size, interpolation=cv2.INTER_AREA)
         target = LabStats.from_dict(ctx.assets.stats["subject"])
         person = color_transfer(window, target, params["transfer_strength"], mask)
-        person = lift_blacks(desaturate(person, params["desaturate"]), params["lift"])
+        person = contrast(person, params["contrast"], mask)
         blur_sigma = params["blur_px"] * size[0] / ctx.assets.size[0]
         person = cv2.GaussianBlur(person, (0, 0), blur_sigma)
         out = alpha_over(out, person, inner_feather(mask, params["feather_frac"] * size[0]))

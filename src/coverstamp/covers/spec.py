@@ -33,9 +33,8 @@ COVERS: dict[str, CoverSpec] = {
         file="c1.png",
         look="passport_vintage",
         params={
-            "transfer_strength": 0.85,
-            "desaturate": 0.15,
-            "lift": 0.06,
+            "transfer_strength": 1.0,
+            "contrast": 1.5,
             "process_long_side": 320,
             "blur_px": 0.8,
             "grain_sigma": 3.0,

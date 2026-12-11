@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 import pytest
 
@@ -5,11 +6,10 @@ from coverstamp.fx.color import (
     LabStats,
     bgr_to_hex,
     color_transfer,
-    desaturate,
+    contrast,
     duotone,
     hex_to_bgr,
     lab_stats,
-    lift_blacks,
     stretch_levels,
 )
 
@@ -140,33 +140,37 @@ def test_duotone_accepts_single_channel_luminance() -> None:
     )
 
 
-def test_desaturate_full_amount_gives_gray() -> None:
-    out = desaturate(noisy_image(), 1.0)
-
-    assert np.abs(out[..., 0].astype(int) - out[..., 2]).max() <= 1
+def lightness(img: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(img, cv2.COLOR_BGR2LAB)[..., 0].astype(np.float32)
 
 
-def test_desaturate_zero_amount_is_identity() -> None:
+def test_contrast_spreads_lightness_around_mask_mean() -> None:
+    img = np.full((20, 20, 3), 90, np.uint8)
+    img[:, 10:] = 150
+    mask = np.ones((20, 20), np.float32)
+
+    out = contrast(img, 1.5, mask)
+
+    assert lightness(out).std() == pytest.approx(1.5 * lightness(img).std(), rel=0.05)
+    assert lightness(out).mean() == pytest.approx(lightness(img).mean(), abs=1.5)
+
+
+def test_contrast_pivots_on_mask_only() -> None:
+    img = np.full((20, 20, 3), 120, np.uint8)
+    img[:, 10:] = 250
+    mask = np.zeros((20, 20), np.float32)
+    mask[:, :10] = 1.0
+
+    out = contrast(img, 2.0, mask)
+
+    assert np.abs(out[:, :10].astype(int) - 120).max() <= 2
+
+
+def test_contrast_keeps_color() -> None:
     img = noisy_image()
 
-    assert np.array_equal(desaturate(img, 0.0), img)
+    out = contrast(img, 1.5)
 
-
-def test_desaturate_reduces_color_spread() -> None:
-    img = np.zeros((2, 2, 3), np.uint8)
-    img[:] = (0, 0, 200)
-
-    out = desaturate(img, 0.15)
-
-    assert int(out[0, 0, 2]) < 200
-    assert int(out[0, 0, 0]) > 0
-
-
-def test_lift_blacks_raises_black_and_keeps_white() -> None:
-    img = np.zeros((2, 2, 3), np.uint8)
-    img[0] = 255
-
-    out = lift_blacks(img, 0.06)
-
-    assert int(out[1, 0, 0]) == 15
-    assert int(out[0, 0, 0]) == 255
+    before = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)[..., 1:].astype(np.float32)
+    after = cv2.cvtColor(out, cv2.COLOR_BGR2LAB)[..., 1:].astype(np.float32)
+    assert np.abs(after.mean(axis=(0, 1)) - before.mean(axis=(0, 1))).max() < 2.0

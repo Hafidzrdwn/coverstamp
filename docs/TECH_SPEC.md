@@ -323,7 +323,7 @@ Istilah:
 | c8 | `red_sidelight` | window | ya | tidak | fill |
 
 **c1 `passport_vintage`**: pasfoto lama, latar merah.
-1. Layer orang = crop kamera di rect, di-`color_transfer` ke subject stats (strength 0.85), saturasi turun 15%, hitam diangkat (`lift` 0.06).
+1. Layer orang = crop kamera di rect, di-`color_transfer` ke subject stats (strength 1.0), lalu `contrast` 1.5: L di-scale 1,5× di sekitar rata-rata L badan (a, b tidak berubah). Tidak ada desaturate atau lift tambahan, karena subject stats diukur dari cover yang memang sudah pudar; memudarkan lagi membuat wajah terlalu terang dan datar. Kontras dinaikkan karena penyamaan std dihitung untuk seluruh badan: di kamera wajah terang dan baju gelap, sedangkan badan di cover gelap merata, sehingga detail wajah ikut tertekan.
 2. Proses di sisi terpanjang 320 px (param `process_long_side`, kira-kira resolusi asli c1), lalu upscale ke ukuran tampil pakai `INTER_LINEAR`. Ini sengaja, supaya kelembutannya sama dengan cover aslinya walaupun gambarnya nanti diganti versi beresolusi tinggi.
 3. Blur σ 0.8 px (di resolusi asli), grain σ 3. Mask di-feather σ = 1.5% `cw`. Komposit di atas plate.
 

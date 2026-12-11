@@ -84,13 +84,14 @@ def stretch_levels(
     return cv2.LUT(gray, lut.astype(np.uint8))
 
 
-def desaturate(img: np.ndarray, amount: float) -> np.ndarray:
-    gray = cv2.cvtColor(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
-    return cv2.addWeighted(img, 1.0 - amount, gray, amount, 0.0)
-
-
-def lift_blacks(img: np.ndarray, lift: float) -> np.ndarray:
-    return cv2.addWeighted(img, 1.0 - lift, img, 0.0, lift * 255.0)
+def contrast(img: np.ndarray, gain: float, mask: np.ndarray | None = None) -> np.ndarray:
+    lab = cv2.cvtColor(img, cv2.COLOR_BGR2LAB)
+    inside = None if mask is None else (mask > 0.5).astype(np.uint8)
+    if inside is not None and not inside.any():
+        inside = None
+    pivot = cv2.mean(lab[..., 0], mask=inside)[0]
+    lab[..., 0] = cv2.convertScaleAbs(lab[..., 0], alpha=gain, beta=pivot * (1.0 - gain))
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
 
 
 def duotone(img: np.ndarray, dark_hex: str, light_hex: str, gamma: float = 1.0) -> np.ndarray:

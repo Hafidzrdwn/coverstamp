@@ -194,6 +194,33 @@ def test_passport_vintage_softens_and_warms(fake_assets: dict[str, CoverAssets])
     assert 5 < lab[..., 1].mean() < 14
 
 
+def two_tone_frame() -> np.ndarray:
+    frame = np.full(FRAME_SHAPE, 60, np.uint8)
+    frame[:, 600:] = 180
+    return frame
+
+
+def passport_body_lightness(fake_assets: dict[str, CoverAssets]) -> np.ndarray:
+    rect = Rect(100, 50, 900, 600)
+    mask = np.zeros(FRAME_SHAPE[:2], np.float32)
+    mask[100:600, 300:900] = 1.0
+    out = LOOKS["passport_vintage"](context(fake_assets["c1"], mask, two_tone_frame(), rect))
+    body = out[150:450, 250:750]
+    return cv2.cvtColor(body.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)[..., 0]
+
+
+def test_passport_vintage_keeps_cover_brightness(fake_assets: dict[str, CoverAssets]) -> None:
+    target_l = fake_assets["c1"].stats["subject"]["mean"][0]
+
+    assert passport_body_lightness(fake_assets).mean() == pytest.approx(target_l, abs=2.0)
+
+
+def test_passport_vintage_raises_body_contrast(fake_assets: dict[str, CoverAssets]) -> None:
+    target_std = fake_assets["c1"].stats["subject"]["std"][0]
+
+    assert passport_body_lightness(fake_assets).std() > 1.3 * target_std
+
+
 @pytest.mark.parametrize("cover_id", ["c1", "c5"])
 def test_body_edge_shows_no_camera_halo(fake_assets: dict[str, CoverAssets], cover_id: str) -> None:
     assets = fake_assets[cover_id]
