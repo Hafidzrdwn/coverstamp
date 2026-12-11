@@ -299,10 +299,10 @@ def with_stickers(assets: CoverAssets) -> CoverAssets:
     points = synthetic_face_points((150.0, 120.0), 60.0)
     stickers = np.zeros((300, 300, 4), np.uint8)
     stickers[100:120, 130:160] = (*STICKER_BGR, 255)
-    expand = assets.spec.params["face_expand"]
+    max_radius = assets.spec.params["sticker_max_radius"]
     assets.face_points = points
     assets.stickers = stickers
-    assets.sticker_parts = build_sticker_parts(stickers, points, expand)
+    assets.sticker_parts = build_sticker_parts(stickers, points, max_radius)
     return assets
 
 

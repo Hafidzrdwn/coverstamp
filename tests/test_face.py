@@ -1,6 +1,12 @@
 import numpy as np
 
-from coverstamp.tracking.face import FACE_OVAL, WARP_LANDMARKS, face_anchor_points, warp_points
+from coverstamp.tracking.face import (
+    FACE_OVAL,
+    WARP_LANDMARKS,
+    expanded_oval,
+    face_anchor_points,
+    warp_points,
+)
 
 
 def test_face_anchor_points_uses_eye_corners_and_chin() -> None:
@@ -17,18 +23,18 @@ def test_face_anchor_points_uses_eye_corners_and_chin() -> None:
     assert np.allclose(anchors, [[120, 205], [220, 205], [170, 330]])
 
 
-def test_warp_points_add_expanded_face_oval() -> None:
+def test_warp_points_are_the_face_mesh_subset() -> None:
     points = np.random.default_rng(2).uniform(0, 300, (478, 2)).astype(np.float32)
 
-    plain = warp_points(points, 1.0)
-    wide = warp_points(points, 1.4)
+    assert np.array_equal(warp_points(points), points[list(WARP_LANDMARKS)])
 
-    count = len(WARP_LANDMARKS)
-    assert plain.shape == (count + len(FACE_OVAL), 2)
-    assert np.allclose(plain[count:], points[list(FACE_OVAL)])
-    center = points[list(FACE_OVAL)].mean(axis=0)
-    assert np.allclose(wide[count:] - center, 1.4 * (plain[count:] - center), atol=1e-3)
-    assert np.allclose(wide[:count], points[list(WARP_LANDMARKS)])
+
+def test_expanded_oval_grows_from_the_oval_center() -> None:
+    points = np.random.default_rng(2).uniform(0, 300, (478, 2)).astype(np.float32)
+    oval = points[list(FACE_OVAL)]
+    center = oval.mean(axis=0)
+
+    assert np.allclose(expanded_oval(points, 1.4) - center, 1.4 * (oval - center), atol=1e-3)
 
 
 def test_warp_landmarks_are_about_seventy_five() -> None:

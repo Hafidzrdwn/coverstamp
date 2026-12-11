@@ -101,7 +101,7 @@ Setelan lain, seperti mode awal, interval timer, dan performa, juga ada di `conf
 | `Model '...' tidak ada di folder 'models'` | `uv run coverstamp download-models` |
 | `File cover belum lengkap` | Taruh gambar di `assets/covers/` sesuai nama di atas |
 | `Aset cover ... belum ada` | `uv run coverstamp prepare` |
-| Preview patah-patah | Tekan `D` untuk melihat tahap yang lambat. Durasi video tetap sama dengan waktu nyata walaupun fps turun. Setelan `[perf]` di `config.toml` bisa membantu |
+| Preview patah-patah | Pasang charger: tanpa charger laptop bisa 2× lebih lambat. Tekan `D` untuk melihat tahap yang lambat. Durasi video tetap sama dengan waktu nyata walaupun fps turun. Setelan `[perf]` di `config.toml` bisa membantu |
 
 ## Untuk pengembang
 

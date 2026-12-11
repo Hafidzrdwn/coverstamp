@@ -201,10 +201,9 @@ def _paste_stickers(out: np.ndarray, ctx: LookContext, face: FaceLandmarks) -> N
             matrix[:, 2] -= rect_origin
             paste_affine(out, assets.stickers, matrix)
         return
-    expand = assets.spec.params["face_expand"]
     if "sticker_src" not in ctx.state:
-        ctx.state["sticker_src"] = warp_points(assets.face_points, expand)
-    dst = warp_points(face.points, expand) - rect_origin
+        ctx.state["sticker_src"] = warp_points(assets.face_points)
+    dst = warp_points(face.points) - rect_origin
     matrix = similarity_from_points(ctx.state["sticker_src"], dst)
     if matrix is None:
         return

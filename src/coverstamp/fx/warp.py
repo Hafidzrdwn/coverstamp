@@ -78,6 +78,28 @@ def barycentric_anchor(
     return triangles[best], weights[best].astype(np.float32)
 
 
+def pull_inside(
+    point: np.ndarray, polygon: np.ndarray, center: np.ndarray, max_radius: float
+) -> np.ndarray:
+    point, center = np.asarray(point, np.float64), np.asarray(center, np.float64)
+    direction = point - center
+    distance = float(np.hypot(*direction))
+    if distance < 1e-9:
+        return point.astype(np.float32)
+    starts = np.asarray(polygon, np.float64)
+    edges = np.roll(starts, -1, axis=0) - starts
+    offsets = starts - center
+    cross = direction[0] * edges[:, 1] - direction[1] * edges[:, 0]
+    safe = np.where(np.abs(cross) < 1e-12, np.nan, cross)
+    along_ray = (offsets[:, 0] * edges[:, 1] - offsets[:, 1] * edges[:, 0]) / safe
+    along_edge = (offsets[:, 0] * direction[1] - offsets[:, 1] * direction[0]) / safe
+    hits = along_ray[(along_ray > 0) & (along_edge >= 0) & (along_edge <= 1)]
+    if hits.size == 0:
+        return point.astype(np.float32)
+    limit = max_radius * float(hits.min())
+    return (center + direction * min(1.0, limit)).astype(np.float32)
+
+
 def warp_sprite(
     rgba: np.ndarray, linear: np.ndarray, pivot: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

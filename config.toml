@@ -36,6 +36,7 @@ preset = "veryfast"
 
 [perf]
 seg_model = "landscape"   # "landscape" (cepat) atau "multiclass" (lebih halus)
-face_every = 2            # jalankan face tracker tiap N frame
+face_every = 1            # jalankan face tracker tiap N frame
 hand_scale = 0.5          # hand tracking di frame yang diperkecil (1 = ukuran asli)
 seg_scale = 0.5           # segmentasi di frame yang diperkecil, mask diperbesar lagi
+pipeline = true           # tracking frame berikutnya jalan saat frame ini dirender (+1 frame delay)

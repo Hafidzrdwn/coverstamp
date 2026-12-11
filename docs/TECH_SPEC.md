@@ -85,14 +85,17 @@ Untuk latar bersih, pilihannya: edit manual 8 gambar, atau otomatis (segmentasi 
 ## 6. Alur per frame
 
 ```
-capture → flip horizontal
-       → Trackers: HandTracker ∥ PersonSegmenter ∥ FaceTracker (paralel di thread)
+capture frame N → flip horizontal
+       → TrackingPipeline.push(N): Trackers (HandTracker ∥ PersonSegmenter ∥ FaceTracker) mulai di thread latar
+       → TrackingPipeline.pop(): ambil frame N−1 yang sudah selesai di-track
        → box_from_hands → OneEuro smoothing → PinchDetector → Trigger (timer|pinch) → CoverStack.stamp()
        → Renderer (cover yang kelihatan, paralel → tempel dari bawah ke atas → transisi → kotak hijau)
        → Recorder.push (CFR 30 fps)  → HUD di salinan preview → imshow
 ```
 
 `Trackers` (`tracking/trackers.py`) menjalankan ketiga tracker sekaligus untuk frame yang sama, sebelum stamp. Karena itu segmentasi dan face tracker sudah jalan kalau cover yang tampil **atau cover berikutnya** (`CoverStack.upcoming_ids()`) membutuhkannya, supaya cover yang baru di-stamp langsung punya mask dan wajah di frame pertamanya.
+
+`TrackingPipeline` (`tracking/pipeline.py`, `[perf] pipeline = true`): tracking frame N jalan di thread latar selama frame N−1 di-stamp, dirender, direkam, dan ditampilkan. Semua langkah setelah tracking memakai frame N−1 beserta waktunya sendiri (`t` saat frame itu ditangkap), jadi kotak, cover, dan rekaman tetap cocok satu sama lain dan durasi video tetap benar. Harganya: yang tampil tertinggal 1 frame dari kamera. Dengan `pipeline = false`, tracking dan render jalan bergantian di frame yang sama.
 
 Waktu dihitung dengan `time.perf_counter()` dalam detik (float) sejak aplikasi mulai. Timestamp MediaPipe = `int(t * 1000)` dan harus selalu naik. Kalau sama dengan sebelumnya, tambah 1.
 
@@ -114,7 +117,7 @@ coverstamp/
 │  ├─ __main__.py · cli.py · config.py · app.py
 │  ├─ geometry.py · smoothing.py · gestures.py · triggers.py · stack.py
 │  ├─ render.py · transitions.py · recorder.py · hud.py · camera.py
-│  ├─ tracking/ models.py · clock.py · hands.py · segmenter.py · face.py · trackers.py
+│  ├─ tracking/ models.py · clock.py · hands.py · segmenter.py · face.py · trackers.py · pipeline.py
 │  ├─ fx/ color.py · texture.py · compose.py · fill.py · warp.py · trail.py
 │  └─ covers/ spec.py · prepare.py · assets.py · looks.py · preview.py
 └─ tests/  test_*.py (satu file per modul logika)
@@ -343,8 +346,8 @@ Istilah:
 
 **c3 `sticker_face`**: latar ungu, stiker nempel di wajah.
 1. Layer orang = crop kamera, `color_transfer` ke subject stats (strength 0.5). Feather σ 0.6% `cw`. Komposit di atas plate.
-2. Stiker: tiap stiker dari `c3_stickers.png` (bagian 11.4) **ditempel utuh**: posisinya ikut titik wajahmu (barycentric di segitiga titik warp), sedangkan skala dan rotasinya satu similarity untuk semua stiker. Bentuk stiker tidak pernah gepeng atau melar, walaupun pose wajah di cover (menoleh) beda dengan wajahmu. Kalau wajah kamu tidak terdeteksi, stiker tidak digambar dan cover tetap tampil tanpa error. Kalau yang tidak terdeteksi wajah di gambar cover (saat prepare), stiker ditempel memakai similarity transform dari 3 anchor cadangan.
-3. Huruf di lidah tidak ikut (`include_tongue_letters = false`). Area wajah dan titik warp diperbesar `face_expand` 1.4 (lihat 11.4).
+2. Stiker: tiap stiker dari `c3_stickers.png` (bagian 11.4) **ditempel utuh**: posisinya ikut titik wajahmu (barycentric di segitiga mesh wajah), sedangkan skala dan rotasinya satu similarity untuk semua stiker. Semua stiker selalu berada di dalam kontur wajahmu, jadi menempel di kulit, tidak di rambut atau latar. Bentuk stiker tidak pernah gepeng atau melar, walaupun pose wajah di cover (menoleh) beda dengan wajahmu. Kalau wajah kamu tidak terdeteksi, stiker tidak digambar dan cover tetap tampil tanpa error. Kalau yang tidak terdeteksi wajah di gambar cover (saat prepare), stiker ditempel memakai similarity transform dari 3 anchor cadangan.
+3. Huruf di lidah tidak ikut (`include_tongue_letters = false`). Area wajah untuk draft stiker diperbesar `face_expand` 1.4, dan ujung terluar tiap stiker paling jauh `sticker_max_radius` 1.0 × jarak pusat wajah ke kontur (lihat 11.4).
 4. Overlay `pa`.
 
 **c4 `paper_collage`**: kolase guntingan.
@@ -462,8 +465,9 @@ Draft otomatis memisahkan stiker dari kulit dengan model warna kulit wajah cover
 2. Hafidz menyalin draft sebagai `overrides/c3_stickers_mask.png`, kalau perlu sambil membersihkannya dulu di editor gambar.
 3. Prepare menjalankan ulang dan menghasilkan `cache/c3_stickers.png` (RGBA dari cover + mask).
 
-**Penempatan stiker.** Titik warp = subset ±75 landmark (kontur wajah, alis, 4 titik per mata, 7 titik hidung, 8 titik bibir luar) **plus 36 titik kontur wajah yang diperbesar `face_expand`**, dihitung dengan cara yang sama di wajah cover dan wajah kamera, supaya stiker di luar kontur asli tetap ikut wajah.
-- Saat aset dimuat: alpha `c3_stickers.png` dipecah per komponen terhubung (stiker yang saling menempel jadi satu potongan). Komponen < 20 px (bintik sisa) dibuang. Untuk tiap potongan dicatat pusatnya, segitiga Delaunay titik warp cover yang memuat pusat itu (kalau di luar semua segitiga, pakai yang paling dekat), dan bobot barycentric-nya.
+**Penempatan stiker.** Titik warp = subset ±75 landmark (kontur wajah, alis, 4 titik per mata, 7 titik hidung, 8 titik bibir luar), dihitung dengan cara yang sama di wajah cover dan wajah kamera.
+- Saat aset dimuat: alpha `c3_stickers.png` dipecah per komponen terhubung (stiker yang saling menempel jadi satu potongan). Komponen < 20 px (bintik sisa) dibuang. Untuk tiap potongan dicatat pusatnya, titik jangkarnya, segitiga Delaunay titik warp cover yang memuat jangkar itu, dan bobot barycentric-nya.
+- Titik jangkar = pusat potongan, kecuali kalau ujung terluarnya (piksel terjauh searah garis dari pusat kontur wajah ke pusat potongan) melewati `sticker_max_radius` × jarak pusat wajah ke kontur di arah itu. Dalam hal itu potongan digeser ke arah pusat wajah sampai ujung terluarnya tepat di batas (`pull_inside`). Kenapa: wajah di cover menoleh dan dahinya tinggi, jadi 11 dari 20 potongan berpusat di luar kontur wajah cover. Dulu potongan itu ditempatkan lewat titik kontur yang diperbesar, dan di wajah dengan dahi lebih pendek jatuhnya di rambut, latar, dan leher (terlihat mengambang). Batas 1.0 dipilih dari perbandingan visual: 0.85 dan 0.95 membuat kumpulan stiker dahi turun menutupi mata.
 - Tiap potongan juga diberi pinggiran 5 px dan dirapikan: alpha dilembutkan ke luar (blur σ 0,7; bagian dalam stiker tetap utuh, warna stiker diteruskan ke pinggiran baru), lalu diberi bayangan jatuh tipis (geser (1, 2) px, blur σ 1,5, opasitas 0,35) supaya stiker terlihat menempel di kulit.
 - Tiap frame: satu similarity least squares dari semua titik warp cover ke titik warp wajahmu memberi skala dan rotasi. Pusat tiap potongan = bobot barycentric yang sama di segitiga wajahmu.
 - Hasil skala dan putar tiap potongan (`warp_sprite`) disimpan di state cover dan dipakai ulang selama skala berubah < 2% dan putaran < 1,5°. Potongan ditempel di posisi piksel bulat dengan `paste`, jadi tiap frame cuma ada blending kecil per stiker.
@@ -493,7 +497,7 @@ Hanya cover terbaru (`stack.items[-1]`) yang kena transisi, dengan umur = `t −
 HUD hanya muncul di preview, tidak ikut terekam.
 - Kiri atas: `● REC 00:12` (merah, hanya saat merekam) · `TIMER 4.0s` / `PINCH` · `next 2.3s` / `pending` / `done` · `3/8` · `24 fps`.
 - Kiri bawah: daftar tombol, bisa disembunyikan dengan `H`.
-- Kanan atas (saat `D` aktif): waktu per tahap hands, seg, face, render, dan total dalam ms. Total = dari frame terbaca sampai rekaman di-push. Karena tracker jalan paralel, hands + seg + face bisa lebih besar daripada waktu tracking sebenarnya.
+- Kanan atas (saat `D` aktif): waktu per tahap hands, seg, face, render, dan total dalam ms. Total = dari frame terbaca sampai rekaman di-push. Karena tracker jalan paralel, hands + seg + face bisa lebih besar daripada waktu tracking sebenarnya. Dengan pipeline, tracking jalan bersamaan dengan render, jadi total kira-kira sama dengan yang paling lambat di antara tracking dan render, bukan jumlah keduanya.
 - Penanda jari di tiap `anchor_point`: lingkaran putih kosong = jari terbuka, bulatan oranye = jari menempel (rasio < `pinch_threshold`). Penanda ini membantu melihat posisi jari walaupun tertutup cover.
 
 | Tombol | Aksi |
@@ -550,9 +554,10 @@ preset = "veryfast"
 
 [perf]
 seg_model = "landscape"   # "landscape" (cepat) atau "multiclass" (lebih halus)
-face_every = 2            # jalankan face tracker tiap N frame
+face_every = 1            # jalankan face tracker tiap N frame
 hand_scale = 0.5          # hand tracking di frame yang diperkecil (1 = ukuran asli)
 seg_scale = 0.5           # segmentasi di frame yang diperkecil, mask diperbesar lagi
+pipeline = true           # tracking frame berikutnya jalan saat frame ini dirender (+1 frame delay)
 ```
 
 ## 16. Model MediaPipe
@@ -577,14 +582,15 @@ Semua tracker live memakai `RunningMode.VIDEO`. `PersonSegmenter` menghaluskan m
 - Semua yang statis disimpan di `StampedCover.state` saat stamp: plate yang sudah di-resize, overlay, posisi, dan mask region.
 - Tidak boleh ada loop Python per piksel. Pakai operasi `cv2`/`numpy` yang tervektorisasi. `float32` hanya dipakai di bagian yang memang perlu.
 - Ukur dengan overlay `D` (waktu per tahap). Optimasi yang dipakai (Fase 11), diukur satu per satu dengan `me.mp4` dan 8 cover:
-  1. `face_every = 2`.
+  1. `face_every`: awalnya 2. Setelah tracker paralel (no. 5), face tracker tiap frame cuma menambah ±2 ms, sedangkan wajah yang ditahan membuat stiker c3 dan elemen c4 tertinggal sampai 20 px saat kepala bergerak cepat. Sekarang 1.
   2. Hand tracking di frame `hand_scale` 0.5× (koordinat dikali balik). Hematnya kecil (±2 ms), karena model tangan mengecilkan gambar sendiri.
   3. Grain memakai tekstur noise yang dibuat sekali lalu digeser acak tiap frame. `GrainTexture` juga menyimpan versi int16 3 channel yang sudah dikali sigma, jadi grain tanpa mask cukup satu `cv2.add` (±0,6 ms, sebelumnya 2–4 ms per cover 768×432).
   4. Segmentasi di frame `seg_scale` 0.5×, mask di-resize balik: 14 → 5 ms, beda mask rata-rata 0,5%.
   5. Hands, seg, dan face jalan paralel di thread pool (MediaPipe melepas GIL saat inferensi).
   6. Cover yang tertutup penuh oleh cover-cover di atasnya (`is_covered`) tidak dirender. Cover tidak pernah bergeser, jadi cover yang tertutup tidak akan terlihat lagi.
   7. Look dari cover yang kelihatan dihitung paralel di `RENDER_WORKERS = 4` thread, lalu ditempel berurutan dari bawah.
-- Hasil di laptop pengembangan (median, laptop di kondisi lambat dan cepat): 8 cover bertumpuk di satu tempat 5–8 fps → 15–30 fps; 8 cover tersebar 5–7 fps → 11–16 fps. Target 24 fps untuk 8 cover tersebar belum tercapai. Opsi berikutnya: pipeline (tracking frame berikutnya bersamaan dengan render frame sekarang, latensi +1 frame).
+  8. Pipeline (bagian 6): tracking frame berikutnya jalan bersamaan dengan render frame sekarang. Diukur bergantian per blok 40 frame: 8 cover tersebar 160 → 106 ms per frame (+50% fps), 8 cover bertumpuk 105 → 81 ms (+30%), di laptop yang sedang tidak dicas.
+- Hasil di laptop pengembangan, sebelum pipeline (median, kondisi lambat dan cepat): 8 cover bertumpuk 5–8 fps → 15–30 fps; 8 cover tersebar 5–7 fps → 11–16 fps. Pipeline menambah ±50% untuk cover tersebar. Laptop yang tidak dicas bisa 2× lebih lambat, jadi rekam dengan charger terpasang.
 
 ## 18. Testing
 

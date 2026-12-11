@@ -34,7 +34,7 @@ uv run coverstamp run [--source samples/me.mp4] [--config config.toml]
 | `gestures.py` | `Hand`, `anchor_point`, `pinch_ratio`, `box_from_hands`, `PinchDetector` |
 | `triggers.py` | `TriggerMode`, `TimerTrigger`, `PinchTrigger` |
 | `stack.py` | `StampedCover`, `CoverStack` |
-| `tracking/` | wrapper MediaPipe Tasks: `HandTracker`, `PersonSegmenter`, `FaceTracker`, plus `models.py` (download/cek model), `clock.py` (`MonotonicMs`), dan `trackers.py` (`Trackers`: ketiga tracker paralel + skala frame) |
+| `tracking/` | wrapper MediaPipe Tasks: `HandTracker`, `PersonSegmenter`, `FaceTracker`, plus `models.py` (download/cek model), `clock.py` (`MonotonicMs`), `trackers.py` (`Trackers`: ketiga tracker paralel + skala frame), dan `pipeline.py` (`TrackingPipeline`: tracking frame berikutnya saat frame ini dirender) |
 | `fx/` | fungsi gambar murni: warna, tekstur, komposit, fill, warp, jejak |
 | `covers/spec.py` | `Region`, `CoverSpec`, `COVERS`, `DEFAULT_ORDER` |
 | `covers/prepare.py` · `assets.py` | buat cache aset · load cache jadi `CoverAssets` |

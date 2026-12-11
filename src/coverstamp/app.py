@@ -20,6 +20,7 @@ from coverstamp.stack import CoverStack
 from coverstamp.tracking.face import FACE_MODEL, FaceTracker
 from coverstamp.tracking.hands import HandTracker
 from coverstamp.tracking.models import MODELS_DIR, ModelMissingError, require_model
+from coverstamp.tracking.pipeline import TrackingPipeline
 from coverstamp.tracking.segmenter import SEG_MODEL_FILES, PersonSegmenter
 from coverstamp.tracking.trackers import Trackers
 from coverstamp.triggers import PinchTrigger, TimerTrigger, TriggerMode
@@ -144,6 +145,7 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
         cfg.perf,
         cfg.box.lost_reset_s,
     )
+    pipeline = TrackingPipeline(trackers, cfg.perf.pipeline)
     is_file = source is not None
     frame_interval = _file_frame_interval(capture) if is_file else 0.0
     session = LiveSession(cfg)
@@ -169,17 +171,23 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
                 )
                 return 1
 
-            t = frame_start - start
-            frame_h, frame_w = frame.shape[:2]
             processing_start = time.perf_counter()
-            tracked = trackers.track(
-                frame, t, _needs_segmentation(session, assets), _needs_face(session, assets)
+            pipeline.push(
+                frame,
+                frame_start - start,
+                _needs_segmentation(session, assets),
+                _needs_face(session, assets),
             )
+            ready = pipeline.pop()
+            if ready is None:
+                continue
+            t, tracked = ready.t, ready.tracked
+            frame_h, frame_w = ready.frame.shape[:2]
             session.step(t, tracked.hands, frame_w, frame_h)
             timings = dict(tracked.timings)
             stage_start = time.perf_counter()
             output = renderer.render(
-                frame, t, session.stack, tracked.mask, tracked.face, session.shown_box
+                ready.frame, t, session.stack, tracked.mask, tracked.face, session.shown_box
             )
             _lap(timings, "render", stage_start)
             if recorder is not None:
@@ -223,7 +231,7 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
     finally:
         if recorder is not None:
             _stop_recording_quietly(session, recorder)
-        trackers.close()
+        pipeline.close()
         renderer.close()
         capture.release()
         cv2.destroyAllWindows()
@@ -258,7 +266,7 @@ def _stop_recording_quietly(session: LiveSession, recorder: Recorder) -> None:
         pass
 
 
-# Trackers run before this frame's stamp, so the cover about to be stamped counts already.
+# A frame is tracked before the previous frame's stamp, so the next cover counts already.
 def _needs_segmentation(session: LiveSession, assets: dict[str, CoverAssets]) -> bool:
     return any(assets[cid].spec.needs_segmentation for cid in session.stack.upcoming_ids())
 

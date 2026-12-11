@@ -65,9 +65,10 @@ class OutputConfig:
 @dataclass
 class PerfConfig:
     seg_model: str = "landscape"
-    face_every: int = 2
+    face_every: int = 1
     hand_scale: float = 0.5
     seg_scale: float = 0.5
+    pipeline: bool = True
 
 
 @dataclass
@@ -138,6 +139,11 @@ def _validate_choices(config: AppConfig) -> None:
         )
     for key in ("hand_scale", "seg_scale"):
         _require_scale(key, getattr(config.perf, key))
+    if not isinstance(config.perf.pipeline, bool):
+        raise ConfigError(
+            f"Nilai pipeline = {config.perf.pipeline!r} di [perf] tidak valid. "
+            "Isi true atau false, misal pipeline = true."
+        )
 
 
 def _require_scale(key: str, value: Any) -> None:

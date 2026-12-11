@@ -8,6 +8,7 @@ from helpers import synthetic_face_points
 
 from coverstamp.covers.assets import STICKER_PAD, AssetsMissingError, load_assets
 from coverstamp.covers.spec import COVERS
+from coverstamp.tracking.face import warp_points
 
 
 def write_fake_cache(cache: Path, cover_id: str, size: tuple[int, int]) -> None:
@@ -75,6 +76,9 @@ def test_stickers_are_optional(tmp_path: Path) -> None:
     assert assets.sticker_parts is None
 
 
+FACE = synthetic_face_points((600.0, 600.0), 300.0)
+
+
 def write_stickers(cache: Path, face_points: np.ndarray) -> None:
     stickers = np.zeros((1200, 1200, 4), np.uint8)
     stickers[500:540, 500:560] = 255
@@ -86,7 +90,7 @@ def write_stickers(cache: Path, face_points: np.ndarray) -> None:
 
 def test_load_assets_splits_stickers_into_anchored_parts(tmp_path: Path) -> None:
     write_fake_cache(tmp_path, "c3", (1200, 1200))
-    write_stickers(tmp_path, synthetic_face_points((600.0, 600.0), 300.0))
+    write_stickers(tmp_path, FACE)
 
     assets = load_assets(tmp_path, {"c3": COVERS["c3"]})["c3"]
 
@@ -99,6 +103,7 @@ def test_load_assets_splits_stickers_into_anchored_parts(tmp_path: Path) -> None
     assert np.allclose(first.center, (529.5, 519.5))
     assert 0 < first.rgba[STICKER_PAD - 1, STICKER_PAD + 30, 3] < 255
     assert first.weights.sum() == pytest.approx(1.0)
+    assert np.allclose(first.weights @ warp_points(FACE)[first.triangle], first.center, atol=0.01)
 
 
 def test_stickers_without_cover_face_have_no_parts(tmp_path: Path) -> None:
@@ -109,3 +114,42 @@ def test_stickers_without_cover_face_have_no_parts(tmp_path: Path) -> None:
 
     assert assets.stickers is not None
     assert assets.sticker_parts is None
+
+
+def anchored_part(tmp_path: Path, rows: slice, cols: slice) -> tuple[np.ndarray, np.ndarray]:
+    write_fake_cache(tmp_path, "c3", (1200, 1200))
+    stickers = np.zeros((1200, 1200, 4), np.uint8)
+    stickers[rows, cols] = 255
+    cv2.imwrite(str(tmp_path / "c3_stickers.png"), stickers)
+    (tmp_path / "c3_face.json").write_text(json.dumps({"points": FACE.tolist()}), encoding="utf-8")
+
+    parts = load_assets(tmp_path, {"c3": COVERS["c3"]})["c3"].sticker_parts
+
+    assert parts is not None and len(parts) == 1
+    return parts[0].center, parts[0].weights @ warp_points(FACE)[parts[0].triangle]
+
+
+ALLOWED_RADIUS = COVERS["c3"].params["sticker_max_radius"] * 300
+
+
+def test_sticker_beyond_the_face_contour_is_moved_onto_the_face(tmp_path: Path) -> None:
+    center, anchor = anchored_part(tmp_path, slice(200, 240), slice(580, 620))
+
+    top_edge = anchor[1] - (center[1] - 200)
+    assert np.allclose(center, (599.5, 219.5))
+    assert anchor[0] == pytest.approx(599.5, abs=1)
+    assert 600 - top_edge == pytest.approx(ALLOWED_RADIUS, abs=2)
+
+
+def test_tall_sticker_is_moved_until_its_far_edge_is_on_the_face(tmp_path: Path) -> None:
+    center, anchor = anchored_part(tmp_path, slice(280, 380), slice(590, 610))
+
+    assert 600 - center[1] < ALLOWED_RADIUS
+    top_edge = anchor[1] - (center[1] - 280)
+    assert 600 - top_edge == pytest.approx(ALLOWED_RADIUS, abs=2)
+
+
+def test_sticker_well_inside_the_face_keeps_its_place(tmp_path: Path) -> None:
+    center, anchor = anchored_part(tmp_path, slice(560, 600), slice(620, 680))
+
+    assert np.allclose(anchor, center, atol=0.01)

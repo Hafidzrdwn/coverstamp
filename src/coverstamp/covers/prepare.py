@@ -21,10 +21,9 @@ from coverstamp.tracking.face import (
     FACE_OVAL,
     LIPS,
     NOSTRILS,
-    WARP_LANDMARKS,
     FaceTracker,
+    expanded_oval,
     face_anchor_points,
-    warp_points,
 )
 from coverstamp.tracking.models import require_model
 from coverstamp.tracking.segmenter import PersonSegmenter
@@ -415,8 +414,7 @@ def _prepare_stickers(
 
 def _sticker_area(spec: CoverSpec, face_points: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     area = np.zeros(shape, np.uint8)
-    expanded_oval = warp_points(face_points, spec.params["face_expand"])[len(WARP_LANDMARKS) :]
-    _fill_hull(area, expanded_oval, 255)
+    _fill_hull(area, expanded_oval(face_points, spec.params["face_expand"]), 255)
     excluded = [*EYES, *EYEBROWS, NOSTRILS]
     if not spec.params["include_tongue_letters"]:
         excluded.append(LIPS + CHIN_CONTOUR)

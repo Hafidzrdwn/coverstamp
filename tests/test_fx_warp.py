@@ -8,6 +8,7 @@ from coverstamp.fx.warp import (
     barycentric_anchor,
     delaunay_triangles,
     paste_affine,
+    pull_inside,
     similarity_from_points,
     warp_sprite,
 )
@@ -127,3 +128,28 @@ def test_warp_sprite_quarter_turn_swaps_sides() -> None:
     _, alpha, _ = warp_sprite(rgba, np.array([[0.0, -1.0], [1.0, 0.0]]), np.array([10.0, 5.0]))
 
     assert alpha.shape == (20, 10)
+
+
+SQUARE = np.array([[-10, -10], [10, -10], [10, 10], [-10, 10]], np.float32)
+
+
+def test_pull_inside_keeps_a_point_already_inside() -> None:
+    moved = pull_inside(np.float32([3, -4]), SQUARE, np.float32([0, 0]), 0.8)
+
+    assert np.allclose(moved, (3, -4))
+
+
+@pytest.mark.parametrize(
+    ("point", "expected"),
+    [((20, 0), (8, 0)), ((0, -30), (0, -8)), ((20, 20), (8, 8)), ((9, 0), (8, 0))],
+)
+def test_pull_inside_moves_a_point_toward_the_center(
+    point: tuple[float, float], expected: tuple[float, float]
+) -> None:
+    moved = pull_inside(np.float32(point), SQUARE, np.float32([0, 0]), 0.8)
+
+    assert np.allclose(moved, expected, atol=1e-4)
+
+
+def test_pull_inside_leaves_the_center_alone() -> None:
+    assert np.allclose(pull_inside(np.float32([2, 1]), SQUARE, np.float32([2, 1]), 0.8), (2, 1))

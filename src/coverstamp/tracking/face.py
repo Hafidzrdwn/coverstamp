@@ -52,11 +52,14 @@ def face_anchor_points(points: np.ndarray) -> np.ndarray:
     )
 
 
-def warp_points(points: np.ndarray, expand: float) -> np.ndarray:
+def warp_points(points: np.ndarray) -> np.ndarray:
+    return points[list(WARP_LANDMARKS)].astype(np.float32)
+
+
+def expanded_oval(points: np.ndarray, expand: float) -> np.ndarray:
     oval = points[list(FACE_OVAL)]
     center = oval.mean(axis=0)
-    expanded = center + expand * (oval - center)
-    return np.concatenate([points[list(WARP_LANDMARKS)], expanded]).astype(np.float32)
+    return (center + expand * (oval - center)).astype(np.float32)
 
 
 class FaceTracker:

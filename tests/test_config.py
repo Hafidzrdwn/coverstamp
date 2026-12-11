@@ -91,3 +91,13 @@ def test_tracking_scales_must_be_between_zero_and_one(tmp_path: Path, key: str, 
 
 def test_tracking_scale_accepts_whole_one(tmp_path: Path) -> None:
     assert load_config(write_toml(tmp_path, "[perf]\nhand_scale = 1\n")).perf.hand_scale == 1
+
+
+@pytest.mark.parametrize("value", ["1", '"ya"'])
+def test_pipeline_must_be_true_or_false(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigError, match="pipeline"):
+        load_config(write_toml(tmp_path, f"[perf]\npipeline = {value}\n"))
+
+
+def test_pipeline_can_be_turned_off(tmp_path: Path) -> None:
+    assert load_config(write_toml(tmp_path, "[perf]\npipeline = false\n")).perf.pipeline is False
