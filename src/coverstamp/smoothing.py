@@ -1,5 +1,7 @@
 import math
 
+import numpy as np
+
 from coverstamp.geometry import Rect, rect_from_corners
 
 
@@ -47,6 +49,22 @@ class BoxSmoother:
         corners = (rect.x, rect.y, rect.x1, rect.y1)
         x0, y0, x1, y1 = (f(t, c) for f, c in zip(self._corner_filters, corners, strict=True))
         return rect_from_corners(x0, y0, x1, y1)
+
+
+class PointsSmoother:
+    def __init__(self, min_cutoff: float, beta: float, lost_reset_s: float) -> None:
+        self.lost_reset_s = lost_reset_s
+        self._filter = OneEuroFilter(min_cutoff, beta)
+        self._last_seen_t: float | None = None
+
+    def update(self, t: float, points: np.ndarray | None) -> np.ndarray | None:
+        if self._last_seen_t is not None and t - self._last_seen_t > self.lost_reset_s:
+            self._filter.reset()
+            self._last_seen_t = None
+        if points is None:
+            return None
+        self._last_seen_t = t
+        return self._filter(t, points)
 
 
 class BoxHold:

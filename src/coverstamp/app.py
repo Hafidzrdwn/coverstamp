@@ -15,7 +15,7 @@ from coverstamp.gestures import Hand, PinchDetector, anchor_point, box_from_hand
 from coverstamp.hud import FpsMeter, HudState, draw_hud
 from coverstamp.recorder import Recorder, RecorderError, recording_path
 from coverstamp.render import Renderer
-from coverstamp.smoothing import BoxHold, BoxSmoother
+from coverstamp.smoothing import BoxHold, BoxSmoother, PointsSmoother
 from coverstamp.stack import CoverStack
 from coverstamp.tracking.clock import MonotonicMs
 from coverstamp.tracking.face import FACE_MODEL, FaceLandmarks, FaceTracker
@@ -33,6 +33,9 @@ MODE_KEYS = {ord("m"), ord("M")}
 RESET_KEYS = {ord("r"), ord("R")}
 MANUAL_STAMP_KEYS = {ord("t"), ord("T")}
 TIMINGS_KEYS = {ord("d"), ord("D")}
+# Landmarks shake about half a pixel at rest; this calms the stickers without lagging a head turn.
+FACE_MIN_CUTOFF = 1.5
+FACE_BETA = 0.02
 RECORD_KEY = ord(" ")
 MANUAL_STAMP_FRAC = 0.6
 
@@ -143,6 +146,7 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
     clock = MonotonicMs()
     seg_clock = MonotonicMs()
     face_clock = MonotonicMs()
+    face_smoother = PointsSmoother(FACE_MIN_CUTOFF, FACE_BETA, cfg.box.lost_reset_s)
     face: FaceLandmarks | None = None
     face_frames = 0
     is_file = source is not None
@@ -187,7 +191,10 @@ def _run_loop(cfg: AppConfig, source: Path | None) -> int:
 
             if _needs_face(session, assets):
                 if face_frames % cfg.perf.face_every == 0:
-                    face = face_tracker.detect(frame, face_clock.next(t))
+                    detected = face_tracker.detect(frame, face_clock.next(t))
+                    raw = None if detected is None else detected.points
+                    points = face_smoother.update(t, raw)
+                    face = None if points is None else FaceLandmarks(points)
                 face_frames += 1
             else:
                 face, face_frames = None, 0

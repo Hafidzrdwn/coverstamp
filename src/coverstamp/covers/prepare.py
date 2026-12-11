@@ -7,17 +7,18 @@ import cv2
 import numpy as np
 
 from coverstamp.covers.spec import COVERS, CoverSpec, Region
-from coverstamp.fx.color import LAB8_SCALE, bgr_to_hex, hex_to_bgr, lab_stats
+from coverstamp.fx.color import bgr_to_hex, hex_to_bgr, lab_stats
 from coverstamp.fx.compose import paste
 from coverstamp.fx.fill import normalized_fill
 from coverstamp.fx.texture import GrainTexture, add_grain, estimate_grain
-from coverstamp.fx.warp import delaunay_triangles
 from coverstamp.geometry import Rect, pad_box
 from coverstamp.tracking.face import (
+    CHIN,
     CHIN_CONTOUR,
     EYEBROWS,
     EYES,
     FACE_MODEL,
+    FACE_OVAL,
     LIPS,
     NOSTRILS,
     WARP_LANDMARKS,
@@ -48,14 +49,20 @@ PREVIEW_ANCHOR_COLOR = (255, 0, 255)
 BANANA_HSV_LOW = (18, 151, 151)
 BANANA_HSV_HIGH = (35, 255, 255)
 GRABCUT_ITERATIONS = 5
-STICKER_MEDIAN_KSIZE = 31
-STICKER_LAB_WEIGHTS = np.array([0.6, 1.4, 1.4], np.float32)
-STICKER_LAB_THRESHOLD = 16.0
-STICKER_SATURATION = 110
-SKIN_HUE = (2, 22)
-STICKER_OPEN_SIZE = 3
-STICKER_CLOSE_SIZE = 9
-STICKER_MIN_AREA = 40
+# Chi-square, 3 degrees of freedom, 95%: the skin fit keeps pixels inside this squared distance.
+SKIN_INLIER_DISTANCE2 = 7.81
+SKIN_FIT_ROUNDS = 6
+SKIN_VARIANCE_FLOOR = 1.0
+STICKER_SKIN_DISTANCE = 4.0
+STICKER_MORPH_SIZE = 3
+STICKER_HOLE_AREA = 25
+STICKER_HOLE_SKIN_DISTANCE = 2.5
+STICKER_MIN_AREA = 30
+STICKER_REACH = 1.15
+STICKER_LIPS_MARGIN_FRAC = 0.07
+STICKER_RIDGE_FRAC = 0.04
+STICKER_CHIN_MARGIN_FRAC = 0.22
+NOSE_RIDGE = (168, 6, 197, 195, 5, 4)
 DRAFT_PREVIEW_DIM = 0.25
 
 
@@ -149,23 +156,44 @@ def prepare_cover(
     return PreparedCover(spec, image, fill_mask, plate, overlays, elements, face_points)
 
 
-def sticker_candidates(image: np.ndarray, area: np.ndarray) -> np.ndarray:
-    lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
-    local = cv2.medianBlur(lab, STICKER_MEDIAN_KSIZE)
-    # The threshold is in standard L*a*b* units; 8-bit L would make highlights look like stickers.
-    difference = (lab.astype(np.float32) - local) * (STICKER_LAB_WEIGHTS / LAB8_SCALE)
-    distinct = np.sqrt((difference * difference).sum(axis=2)) > STICKER_LAB_THRESHOLD
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    skin_hue = (hsv[..., 0] >= SKIN_HUE[0]) & (hsv[..., 0] <= SKIN_HUE[1])
-    vivid = (hsv[..., 1] > STICKER_SATURATION) & ~skin_hue
-    candidates = np.where((distinct | vivid) & (area > 0), 255, 0).astype(np.uint8)
-    candidates = cv2.morphologyEx(candidates, cv2.MORPH_OPEN, _ellipse(STICKER_OPEN_SIZE))
-    candidates = cv2.morphologyEx(candidates, cv2.MORPH_CLOSE, _ellipse(STICKER_CLOSE_SIZE))
-    candidates[area == 0] = 0
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(candidates, connectivity=8)
-    large = np.zeros(count, bool)
-    large[1:] = stats[1:, cv2.CC_STAT_AREA] >= STICKER_MIN_AREA
-    return np.where(large[labels], 255, 0).astype(np.uint8)
+def skin_distance(image: np.ndarray, skin: np.ndarray) -> np.ndarray:
+    lab = cv2.cvtColor(image.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB)
+    sample = lab[skin > 0].astype(np.float64)
+    mean, covariance = np.median(sample, axis=0), np.cov(sample.T)
+    for _ in range(SKIN_FIT_ROUNDS):
+        inverse = np.linalg.inv(covariance + np.eye(3) * SKIN_VARIANCE_FLOOR)
+        offset = sample - mean
+        inliers = sample[np.einsum("ij,jk,ik->i", offset, inverse, offset) < SKIN_INLIER_DISTANCE2]
+        mean, covariance = inliers.mean(axis=0), np.cov(inliers.T)
+    inverse = np.linalg.inv(covariance + np.eye(3) * SKIN_VARIANCE_FLOOR).astype(np.float32)
+    offset = lab - mean.astype(np.float32)
+    return np.sqrt(np.einsum("hwj,jk,hwk->hw", offset, inverse, offset))
+
+
+def sticker_candidates(
+    image: np.ndarray, area: np.ndarray, skin: np.ndarray, reach: np.ndarray
+) -> np.ndarray:
+    distance = skin_distance(image, skin)
+    candidates = np.where((distance > STICKER_SKIN_DISTANCE) & (area > 0), 255, 0).astype(np.uint8)
+    candidates = cv2.morphologyEx(candidates, cv2.MORPH_OPEN, _ellipse(STICKER_MORPH_SIZE))
+    candidates = cv2.morphologyEx(candidates, cv2.MORPH_CLOSE, _ellipse(STICKER_MORPH_SIZE))
+    _fill_sticker_holes(candidates, distance)
+    count, labels, stats, centroids = cv2.connectedComponentsWithStats(candidates, connectivity=8)
+    columns, rows = np.round(centroids).astype(int).T
+    keep = (stats[:, cv2.CC_STAT_AREA] >= STICKER_MIN_AREA) & (reach[rows, columns] > 0)
+    keep[0] = False
+    return np.where(keep[labels], 255, 0).astype(np.uint8)
+
+
+def _fill_sticker_holes(candidates: np.ndarray, distance: np.ndarray) -> None:
+    gaps = (candidates == 0).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(gaps, connectivity=4)
+    sizes = np.maximum(stats[:, cv2.CC_STAT_AREA], 1)
+    mean_distance = np.bincount(labels.ravel(), distance.ravel(), count) / sizes
+    fill = (sizes <= STICKER_HOLE_AREA) | (mean_distance > STICKER_HOLE_SKIN_DISTANCE)
+    touches_border = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    fill[touches_border] = False
+    candidates[fill[labels] & (gaps > 0)] = 255
 
 
 def silhouette_hex(image: np.ndarray, mask: np.ndarray) -> str:
@@ -355,11 +383,13 @@ def _prepare_stickers(
     cache_dir: Path,
 ) -> None:
     detected = len(face_points) != 3
-    expand = spec.params["face_expand"]
     draft_path = cache_dir / f"{spec.id}_stickers_draft.png"
     if detected:
-        area = _sticker_area(spec, face_points, image.shape[:2])
-        draft = sticker_candidates(image, area)
+        shape = image.shape[:2]
+        area = _sticker_area(spec, face_points, shape)
+        draft = sticker_candidates(
+            image, area, _skin_sample(face_points, shape), _sticker_reach(face_points, shape)
+        )
         cv2.imwrite(str(draft_path), draft)
         preview = np.where(draft[..., None] > 0, image, image * DRAFT_PREVIEW_DIM).astype(np.uint8)
         cv2.imwrite(str(cache_dir / f"{spec.id}_stickers_draft_preview.png"), preview)
@@ -369,58 +399,64 @@ def _prepare_stickers(
             f"Buat mask stiker manual seukuran cover sebagai overrides/{spec.id}_stickers_mask.png."
         )
     stickers_path = cache_dir / f"{spec.id}_stickers.png"
-    triangles_path = cache_dir / f"{spec.id}_stickers.json"
     override_name = f"{spec.id}_stickers_mask.png"
     override = _read_override(overrides_dir / override_name, image.shape[:2], cv2.IMREAD_GRAYSCALE)
     if override is None:
         stickers_path.unlink(missing_ok=True)
-        triangles_path.unlink(missing_ok=True)
         if detected:
             print(
-                f"  draft stiker ada di {draft_path}. Bersihkan di Photopea lalu simpan sebagai "
-                f"assets/covers/overrides/{override_name} (langkahnya di docs/PROMPTS.md Fase 10)."
+                f"  draft stiker ada di {draft_path}. Salin sebagai "
+                f"assets/covers/overrides/{override_name} (bersihkan dulu kalau ada kulit ikut)."
             )
         return
     alpha = np.where(override > 127, 255, 0).astype(np.uint8)
-    triangles: list[list[int]] = []
-    if detected:
-        points = warp_points(face_points, expand)
-        triangles = _triangles_on_alpha(points, delaunay_triangles(points), alpha).tolist()
     cv2.imwrite(str(stickers_path), np.dstack([image, alpha]))
-    triangles_path.write_text(json.dumps({"triangles": triangles}), encoding="utf-8")
 
 
 def _sticker_area(spec: CoverSpec, face_points: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     area = np.zeros(shape, np.uint8)
     expanded_oval = warp_points(face_points, spec.params["face_expand"])[len(WARP_LANDMARKS) :]
     _fill_hull(area, expanded_oval, 255)
-    excluded = [*EYES, *EYEBROWS, LIPS, NOSTRILS]
+    excluded = [*EYES, *EYEBROWS, NOSTRILS]
     if not spec.params["include_tongue_letters"]:
         excluded.append(LIPS + CHIN_CONTOUR)
     for indices in excluded:
         _fill_hull(area, face_points[list(indices)], 0)
+    oval = face_points[list(FACE_OVAL)]
+    width, height = np.ptp(oval, axis=0)
+    lips = np.zeros(shape, np.uint8)
+    _fill_hull(lips, face_points[list(LIPS)], 255)
+    area[cv2.dilate(lips, _ellipse(_odd(2 * STICKER_LIPS_MARGIN_FRAC * width))) > 0] = 0
+    ridge = np.round(face_points[list(NOSE_RIDGE)]).astype(np.int32)
+    cv2.polylines(area, [ridge], False, 0, max(1, round(STICKER_RIDGE_FRAC * width)))
+    if not spec.params["include_tongue_letters"]:
+        area[max(0, int(face_points[CHIN][1] - STICKER_CHIN_MARGIN_FRAC * height)) :] = 0
     return area
+
+
+def _skin_sample(face_points: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    skin = np.zeros(shape, np.uint8)
+    _fill_hull(skin, face_points[list(FACE_OVAL)], 255)
+    for indices in (*EYES, *EYEBROWS, NOSTRILS, LIPS + CHIN_CONTOUR):
+        _fill_hull(skin, face_points[list(indices)], 0)
+    return skin
+
+
+def _sticker_reach(face_points: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    reach = np.zeros(shape, np.uint8)
+    oval = face_points[list(FACE_OVAL)]
+    center = oval.mean(axis=0)
+    _fill_hull(reach, center + STICKER_REACH * (oval - center), 255)
+    return reach
+
+
+def _odd(size: float) -> int:
+    return int(size) // 2 * 2 + 1
 
 
 def _fill_hull(canvas: np.ndarray, points: np.ndarray, value: int) -> None:
     hull = cv2.convexHull(np.round(points).astype(np.int32))
     cv2.fillConvexPoly(canvas, hull, value)
-
-
-def _triangles_on_alpha(points: np.ndarray, triangles: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    keep = [_triangle_touches_alpha(points[triangle], alpha) for triangle in triangles]
-    return triangles[np.array(keep, bool)]
-
-
-def _triangle_touches_alpha(corners: np.ndarray, alpha: np.ndarray) -> bool:
-    corners = np.round(corners).astype(np.int32)
-    visible = Rect(*cv2.boundingRect(corners)).clip(alpha.shape[1], alpha.shape[0])
-    if visible is None:
-        return False
-    inside = np.zeros((visible.h, visible.w), np.uint8)
-    cv2.fillConvexPoly(inside, corners - (visible.x, visible.y), 1)
-    region = alpha[visible.y : visible.y1, visible.x : visible.x1]
-    return bool(((region > 0) & (inside > 0)).any())
 
 
 def _ellipse(size: int) -> np.ndarray:

@@ -8,13 +8,31 @@ import cv2
 import numpy as np
 
 from coverstamp.covers.spec import CoverSpec
+from coverstamp.fx.compose import add_drop_shadow, soften_alpha, split_alpha_parts
+from coverstamp.fx.warp import barycentric_anchor, delaunay_triangles
+from coverstamp.tracking.face import warp_points
 
 PREPARE_COMMAND = "uv run coverstamp prepare"
 CACHE_DIR = Path("assets") / "cache"
+STICKER_MIN_AREA = 20
+STICKER_PAD = 5
+STICKER_EDGE_SIGMA = 0.7
+STICKER_SHADOW_OFFSET = (1, 2)
+STICKER_SHADOW_SIGMA = 1.5
+STICKER_SHADOW_OPACITY = 0.35
 
 
 class AssetsMissingError(Exception):
     pass
+
+
+@dataclass
+class StickerPart:
+    rgba: np.ndarray
+    origin: np.ndarray
+    center: np.ndarray
+    triangle: np.ndarray
+    weights: np.ndarray
 
 
 @dataclass
@@ -27,7 +45,7 @@ class CoverAssets:
     stats: dict[str, Any] = field(default_factory=dict)
     face_points: np.ndarray | None = None
     stickers: np.ndarray | None = None
-    sticker_triangles: np.ndarray | None = None
+    sticker_parts: list[StickerPart] | None = None
 
 
 def load_assets(cache_dir: Path, specs: Mapping[str, CoverSpec]) -> dict[str, CoverAssets]:
@@ -48,7 +66,7 @@ def _load_cover(cache_dir: Path, spec: CoverSpec) -> CoverAssets:
     if spec.needs_face:
         face = _read_json(cache_dir / f"{spec.id}_face.json", spec)
         face_points = np.array(face["points"], np.float32)
-    stickers, triangles = _read_stickers(cache_dir, spec)
+    stickers, parts = _read_stickers(cache_dir, spec, face_points)
     return CoverAssets(
         spec=spec,
         size=(plate.shape[1], plate.shape[0]),
@@ -58,18 +76,43 @@ def _load_cover(cache_dir: Path, spec: CoverSpec) -> CoverAssets:
         stats=_read_json(cache_dir / f"{spec.id}.json", spec),
         face_points=face_points,
         stickers=stickers,
-        sticker_triangles=triangles,
+        sticker_parts=parts,
     )
 
 
-def _read_stickers(cache_dir: Path, spec: CoverSpec) -> tuple[np.ndarray | None, np.ndarray | None]:
+def build_sticker_parts(
+    stickers: np.ndarray, face_points: np.ndarray, expand: float
+) -> list[StickerPart]:
+    points = warp_points(face_points, expand)
+    triangles = delaunay_triangles(points)
+    parts = []
+    for crop, x, y in split_alpha_parts(stickers, STICKER_MIN_AREA):
+        rows, cols = np.nonzero(crop[..., 3])
+        center = np.array([x + cols.mean(), y + rows.mean()], np.float32)
+        triangle, weights = barycentric_anchor(center, points, triangles)
+        origin = np.array([x - STICKER_PAD, y - STICKER_PAD], np.float32)
+        parts.append(StickerPart(_finish_sticker(crop), origin, center, triangle, weights))
+    return parts
+
+
+def _finish_sticker(crop: np.ndarray) -> np.ndarray:
+    padded = cv2.copyMakeBorder(crop, *[STICKER_PAD] * 4, cv2.BORDER_CONSTANT, value=0)
+    soft = soften_alpha(padded, STICKER_EDGE_SIGMA)
+    return add_drop_shadow(
+        soft, STICKER_SHADOW_OFFSET, STICKER_SHADOW_SIGMA, STICKER_SHADOW_OPACITY
+    )
+
+
+def _read_stickers(
+    cache_dir: Path, spec: CoverSpec, face_points: np.ndarray | None
+) -> tuple[np.ndarray | None, list[StickerPart] | None]:
     stickers_path = cache_dir / f"{spec.id}_stickers.png"
-    triangles_path = cache_dir / f"{spec.id}_stickers.json"
     if not stickers_path.is_file():
         return None, None
     stickers = _read_image(stickers_path, spec)
-    triangles = _read_json(triangles_path, spec)["triangles"]
-    return stickers, (np.array(triangles, np.int32) if triangles else None)
+    if face_points is None or len(face_points) == 3:
+        return stickers, None
+    return stickers, build_sticker_parts(stickers, face_points, spec.params["face_expand"])
 
 
 def _read_json(path: Path, spec: CoverSpec) -> dict[str, Any]:

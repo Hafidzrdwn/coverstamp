@@ -1,5 +1,7 @@
+import numpy as np
+
 from coverstamp.geometry import Rect
-from coverstamp.smoothing import BoxHold, BoxSmoother, OneEuroFilter
+from coverstamp.smoothing import BoxHold, BoxSmoother, OneEuroFilter, PointsSmoother
 
 DT = 1 / 30
 
@@ -96,3 +98,27 @@ def test_box_hold_restarts_from_latest_fresh_rect() -> None:
     hold.update(1.2, newer)
 
     assert hold.update(1.45, None) == newer
+
+
+def test_points_smoother_first_update_passes_through() -> None:
+    points = np.array([[10.0, 20.0], [30.0, 40.0]])
+
+    assert np.array_equal(PointsSmoother(1.0, 0.01, 0.3).update(0.0, points), points)
+
+
+def test_points_smoother_smooths_every_coordinate() -> None:
+    smoother = PointsSmoother(1.0, 0.01, 0.3)
+    for i in range(10):
+        smoother.update(i * DT, np.zeros((3, 2)))
+
+    out = smoother.update(10 * DT, np.full((3, 2), 100.0))
+
+    assert np.all((out > 0.0) & (out < 100.0))
+
+
+def test_points_smoother_restarts_after_face_is_lost() -> None:
+    smoother = PointsSmoother(1.0, 0.01, 0.3)
+    smoother.update(0.0, np.zeros((3, 2)))
+
+    assert smoother.update(DT, None) is None
+    assert np.array_equal(smoother.update(1.0, np.full((3, 2), 50.0)), np.full((3, 2), 50.0))

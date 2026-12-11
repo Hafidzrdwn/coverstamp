@@ -1,13 +1,15 @@
 import math
 
 import numpy as np
+import pytest
 
 from coverstamp.fx.compose import paste
 from coverstamp.fx.warp import (
+    barycentric_anchor,
     delaunay_triangles,
     paste_affine,
-    piecewise_warp,
     similarity_from_points,
+    warp_sprite,
 )
 
 
@@ -70,44 +72,6 @@ def test_paste_affine_outside_does_nothing() -> None:
     assert out.max() == 0
 
 
-def checker_rgba(size: int = 80) -> np.ndarray:
-    yy, xx = np.mgrid[:size, :size]
-    gray = np.where((yy // 8 + xx // 8) % 2 == 0, 40, 220).astype(np.uint8)
-    rgba = np.dstack([gray, 255 - gray, gray, np.full_like(gray, 255)])
-    return rgba
-
-
-SQUARE = np.array([[10.0, 10.0], [70.0, 10.0], [70.0, 70.0], [10.0, 70.0]])
-SQUARE_TRIANGLES = np.array([[0, 1, 2], [0, 2, 3]])
-
-
-def test_piecewise_warp_identity_keeps_triangle_insides() -> None:
-    rgba = checker_rgba()
-
-    out = piecewise_warp(rgba, SQUARE, SQUARE, SQUARE_TRIANGLES, (80, 80))
-
-    inside = (slice(12, 68), slice(12, 68))
-    assert np.abs(out[inside].astype(int) - rgba[inside]).max() <= 1
-    assert out[:8, :, 3].max() == 0
-    assert out[:, 72:, 3].max() == 0
-
-
-def test_piecewise_warp_translation_shifts_pattern() -> None:
-    rgba = checker_rgba()
-
-    out = piecewise_warp(rgba, SQUARE, SQUARE + (10.0, 5.0), SQUARE_TRIANGLES, (100, 100))
-
-    moved = out[5 + 14 : 5 + 66, 10 + 14 : 10 + 66].astype(int)
-    assert np.abs(moved - rgba[14:66, 14:66]).max() <= 1
-
-
-def test_piecewise_warp_clips_at_output_border() -> None:
-    out = piecewise_warp(checker_rgba(), SQUARE, SQUARE - 30.0, SQUARE_TRIANGLES, (60, 60))
-
-    assert out.shape == (60, 60, 4)
-    assert out[:35, :35, 3].min() == 255
-
-
 def test_delaunay_triangles_index_input_points() -> None:
     points = np.array([[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0], [50.0, 50.0]])
 
@@ -115,3 +79,51 @@ def test_delaunay_triangles_index_input_points() -> None:
 
     assert triangles.shape == (4, 3)
     assert set(np.unique(triangles)) == {0, 1, 2, 3, 4}
+
+
+TRIANGLE_POINTS = np.array([[0.0, 0.0], [100.0, 0.0], [0.0, 100.0], [100.0, 100.0]])
+TRIANGLES = np.array([[0, 1, 2], [1, 3, 2]])
+
+
+def test_barycentric_anchor_inside_triangle() -> None:
+    triangle, weights = barycentric_anchor(np.array([30.0, 20.0]), TRIANGLE_POINTS, TRIANGLES)
+
+    assert triangle.tolist() == [0, 1, 2]
+    assert weights.sum() == pytest.approx(1.0)
+    assert np.allclose(weights @ TRIANGLE_POINTS[triangle], [30.0, 20.0])
+
+
+def test_barycentric_anchor_outside_uses_nearest_triangle() -> None:
+    triangle, weights = barycentric_anchor(np.array([130.0, 90.0]), TRIANGLE_POINTS, TRIANGLES)
+
+    assert triangle.tolist() == [1, 3, 2]
+    assert np.allclose(weights @ TRIANGLE_POINTS[triangle], [130.0, 90.0])
+
+
+def test_warp_sprite_identity_keeps_pixels_and_pivot() -> None:
+    rgba = np.zeros((10, 20, 4), np.uint8)
+    rgba[..., 0] = np.arange(20, dtype=np.uint8) * 10
+    rgba[..., 3] = 255
+
+    color, alpha, pivot = warp_sprite(rgba, np.eye(2), np.array([5.0, 5.0]))
+
+    assert np.array_equal(color, rgba[..., :3])
+    assert np.allclose(alpha, 1.0)
+    assert np.allclose(pivot, (5.0, 5.0))
+
+
+def test_warp_sprite_scales_around_pivot() -> None:
+    rgba = np.full((10, 20, 4), 255, np.uint8)
+
+    _, alpha, pivot = warp_sprite(rgba, np.eye(2) * 2.0, np.array([10.0, 5.0]))
+
+    assert alpha.shape == (20, 40)
+    assert np.allclose(pivot, (20.0, 10.0))
+
+
+def test_warp_sprite_quarter_turn_swaps_sides() -> None:
+    rgba = np.full((10, 20, 4), 255, np.uint8)
+
+    _, alpha, _ = warp_sprite(rgba, np.array([[0.0, -1.0], [1.0, 0.0]]), np.array([10.0, 5.0]))
+
+    assert alpha.shape == (20, 10)

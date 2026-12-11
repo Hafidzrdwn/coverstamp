@@ -51,3 +51,39 @@ def feather(mask: np.ndarray, sigma: float) -> np.ndarray:
 def inner_feather(mask: np.ndarray, sigma: float) -> np.ndarray:
     # Keeps the whole soft edge inside the mask, so camera background never leaks out as a halo.
     return np.clip(2.0 * feather(mask, sigma) - 1.0, 0.0, 1.0)
+
+
+def split_alpha_parts(rgba: np.ndarray, min_area: int) -> list[tuple[np.ndarray, int, int]]:
+    opaque = (rgba[..., 3] > 0).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(opaque, connectivity=8)
+    parts = []
+    for index in range(1, count):
+        x, y, width, height, area = (int(v) for v in stats[index])
+        if area < min_area:
+            continue
+        crop = rgba[y : y + height, x : x + width].copy()
+        crop[..., 3][labels[y : y + height, x : x + width] != index] = 0
+        parts.append((crop, x, y))
+    return parts
+
+
+def soften_alpha(rgba: np.ndarray, sigma: float) -> np.ndarray:
+    alpha = rgba[..., 3].astype(np.float32) / 255.0
+    weighted = cv2.GaussianBlur(rgba[..., :3].astype(np.float32) * alpha[..., None], (0, 0), sigma)
+    coverage = cv2.GaussianBlur(alpha, (0, 0), sigma)
+    spread = weighted / np.maximum(coverage, 1e-6)[..., None]
+    color = np.where(alpha[..., None] > 0, rgba[..., :3], np.clip(spread, 0, 255))
+    soft = np.where(alpha > 0.999, 1.0, coverage)
+    return np.dstack([color.astype(np.uint8), np.round(soft * 255).astype(np.uint8)])
+
+
+def add_drop_shadow(
+    rgba: np.ndarray, offset: tuple[int, int], sigma: float, opacity: float
+) -> np.ndarray:
+    alpha = rgba[..., 3].astype(np.float32) / 255.0
+    shift = np.float32([[1, 0, offset[0]], [0, 1, offset[1]]])
+    moved = cv2.warpAffine(alpha, shift, alpha.shape[::-1], borderMode=cv2.BORDER_CONSTANT)
+    shadow = cv2.GaussianBlur(moved, (0, 0), sigma) * opacity
+    total = alpha + shadow * (1.0 - alpha)
+    color = rgba[..., :3].astype(np.float32) * (alpha / np.maximum(total, 1e-6))[..., None]
+    return np.dstack([np.round(color).astype(np.uint8), np.round(total * 255).astype(np.uint8)])

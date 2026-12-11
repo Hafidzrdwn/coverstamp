@@ -1,3 +1,4 @@
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -5,7 +6,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from coverstamp.covers.assets import CoverAssets
+from coverstamp.covers.assets import CoverAssets, StickerPart
 from coverstamp.fx.color import (
     LabStats,
     color_transfer,
@@ -14,10 +15,10 @@ from coverstamp.fx.color import (
     hex_to_bgr,
     stretch_levels,
 )
-from coverstamp.fx.compose import alpha_over, feather, inner_feather
+from coverstamp.fx.compose import alpha_over, feather, inner_feather, paste
 from coverstamp.fx.texture import GrainTexture, add_color_noise, add_grain, motion_blur
 from coverstamp.fx.trail import GhostTrail
-from coverstamp.fx.warp import paste_affine, piecewise_warp, similarity_from_points
+from coverstamp.fx.warp import paste_affine, similarity_from_points, warp_sprite
 from coverstamp.geometry import Rect, cover_fit
 from coverstamp.tracking.face import FaceLandmarks, face_anchor_points, warp_points
 
@@ -28,6 +29,10 @@ SIDELIGHT_SIGMA_FRAC = 0.008
 # Torn-paper edge: grain size in px and how far (relative to the soft edge) it pushes the cut.
 PAPER_JAG_SIGMA = 1.5
 PAPER_JAG_AMPLITUDE = 0.35
+# Warped stickers are reused until the face scale or tilt moves past these; nobody sees a
+# 2% size step, and re-warping every sticker each frame costs more than the rest of the look.
+STICKER_RESCALE_TOLERANCE = 0.02
+STICKER_ROTATE_TOLERANCE = math.radians(1.5)
 
 
 @dataclass
@@ -194,7 +199,7 @@ def sticker_face(ctx: LookContext) -> np.ndarray:
 def _paste_stickers(out: np.ndarray, ctx: LookContext, face: FaceLandmarks) -> None:
     assets = ctx.assets
     rect_origin = np.array([ctx.rect.x, ctx.rect.y], np.float32)
-    if assets.sticker_triangles is None or len(assets.face_points) == 3:
+    if assets.sticker_parts is None:
         matrix = similarity_from_points(_cover_anchors(assets), face_anchor_points(face.points))
         if matrix is not None:
             matrix[:, 2] -= rect_origin
@@ -204,19 +209,36 @@ def _paste_stickers(out: np.ndarray, ctx: LookContext, face: FaceLandmarks) -> N
     if "sticker_src" not in ctx.state:
         ctx.state["sticker_src"] = warp_points(assets.face_points, expand)
     dst = warp_points(face.points, expand) - rect_origin
-    used = dst[np.unique(assets.sticker_triangles)]
-    visible = Rect(*cv2.boundingRect(used)).clip(ctx.rect.w, ctx.rect.h)
-    if visible is None:
+    matrix = similarity_from_points(ctx.state["sticker_src"], dst)
+    if matrix is None:
         return
-    layer = piecewise_warp(
-        assets.stickers,
-        ctx.state["sticker_src"],
-        dst - (visible.x, visible.y),
-        assets.sticker_triangles,
-        (visible.h, visible.w),
+    sprites = _sticker_sprites(ctx.state, assets.sticker_parts, matrix[:, :2])
+    for part, (color, alpha, pivot) in zip(assets.sticker_parts, sprites, strict=True):
+        x, y = np.round(part.weights @ dst[part.triangle] - pivot).astype(int)
+        paste(out, color, int(x), int(y), alpha)
+
+
+Sprite = tuple[np.ndarray, np.ndarray, np.ndarray]
+
+
+def _sticker_sprites(
+    state: dict[str, Any], parts: list[StickerPart], linear: np.ndarray
+) -> list[Sprite]:
+    cached = state.get("sticker_sprites")
+    if cached is not None and _similar_enough(cached[0], linear):
+        return cached[1]
+    sprites = [warp_sprite(part.rgba, linear, part.center - part.origin) for part in parts]
+    state["sticker_sprites"] = (linear.copy(), sprites)
+    return sprites
+
+
+def _similar_enough(before: np.ndarray, now: np.ndarray) -> bool:
+    scale_before, scale_now = math.hypot(*before[:, 0]), math.hypot(*now[:, 0])
+    turn = math.atan2(now[1, 0], now[0, 0]) - math.atan2(before[1, 0], before[0, 0])
+    return (
+        abs(scale_now / scale_before - 1.0) < STICKER_RESCALE_TOLERANCE
+        and abs(math.remainder(turn, math.tau)) < STICKER_ROTATE_TOLERANCE
     )
-    region = out[visible.y : visible.y1, visible.x : visible.x1]
-    region[:] = alpha_over(region, layer[..., :3], layer[..., 3].astype(np.float32) / 255.0)
 
 
 def paper_collage(ctx: LookContext) -> np.ndarray:

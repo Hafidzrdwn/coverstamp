@@ -4,8 +4,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+from helpers import synthetic_face_points
 
-from coverstamp.covers.assets import AssetsMissingError, load_assets
+from coverstamp.covers.assets import STICKER_PAD, AssetsMissingError, load_assets
 from coverstamp.covers.spec import COVERS
 
 
@@ -71,17 +72,40 @@ def test_stickers_are_optional(tmp_path: Path) -> None:
     assets = load_assets(tmp_path, {"c3": COVERS["c3"]})["c3"]
 
     assert assets.stickers is None
-    assert assets.sticker_triangles is None
+    assert assets.sticker_parts is None
 
 
-def test_load_assets_reads_stickers(tmp_path: Path) -> None:
+def write_stickers(cache: Path, face_points: np.ndarray) -> None:
+    stickers = np.zeros((1200, 1200, 4), np.uint8)
+    stickers[500:540, 500:560] = 255
+    stickers[700:720, 600:640] = 255
+    cv2.imwrite(str(cache / "c3_stickers.png"), stickers)
+    face = {"points": face_points.tolist()}
+    (cache / "c3_face.json").write_text(json.dumps(face), encoding="utf-8")
+
+
+def test_load_assets_splits_stickers_into_anchored_parts(tmp_path: Path) -> None:
     write_fake_cache(tmp_path, "c3", (1200, 1200))
-    cv2.imwrite(str(tmp_path / "c3_stickers.png"), np.zeros((1200, 1200, 4), np.uint8))
-    triangles = {"triangles": [[0, 1, 2], [1, 2, 3]]}
-    (tmp_path / "c3_stickers.json").write_text(json.dumps(triangles), encoding="utf-8")
+    write_stickers(tmp_path, synthetic_face_points((600.0, 600.0), 300.0))
 
     assets = load_assets(tmp_path, {"c3": COVERS["c3"]})["c3"]
 
     assert assets.stickers is not None
-    assert assets.stickers.shape == (1200, 1200, 4)
-    assert assets.sticker_triangles.tolist() == [[0, 1, 2], [1, 2, 3]]
+    assert assets.sticker_parts is not None
+    assert len(assets.sticker_parts) == 2
+    first = assets.sticker_parts[0]
+    assert first.rgba.shape == (40 + 2 * STICKER_PAD, 60 + 2 * STICKER_PAD, 4)
+    assert np.allclose(first.origin, (500 - STICKER_PAD, 500 - STICKER_PAD))
+    assert np.allclose(first.center, (529.5, 519.5))
+    assert 0 < first.rgba[STICKER_PAD - 1, STICKER_PAD + 30, 3] < 255
+    assert first.weights.sum() == pytest.approx(1.0)
+
+
+def test_stickers_without_cover_face_have_no_parts(tmp_path: Path) -> None:
+    write_fake_cache(tmp_path, "c3", (1200, 1200))
+    write_stickers(tmp_path, np.array([[500, 450], [600, 460], [560, 650]], np.float32))
+
+    assets = load_assets(tmp_path, {"c3": COVERS["c3"]})["c3"]
+
+    assert assets.stickers is not None
+    assert assets.sticker_parts is None

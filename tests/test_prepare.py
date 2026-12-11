@@ -17,8 +17,7 @@ from coverstamp.covers.prepare import (
     trail_hex,
 )
 from coverstamp.covers.spec import CoverSpec, Region
-from coverstamp.fx.warp import delaunay_triangles
-from coverstamp.tracking.face import FaceLandmarks, warp_points
+from coverstamp.tracking.face import FaceLandmarks
 
 
 def test_missing_cover_message(tmp_path: Path) -> None:
@@ -254,34 +253,69 @@ def skin_image(size: int = 200) -> np.ndarray:
     return np.clip(skin + rng.normal(0, 2, (size, size, 3)), 0, 255).astype(np.uint8)
 
 
+PURPLE = (200, 40, 160)
+EVERYWHERE = np.full((200, 200), 255, np.uint8)
+
+
+def candidates_of(image: np.ndarray, area: np.ndarray = EVERYWHERE) -> np.ndarray:
+    return sticker_candidates(image, area, EVERYWHERE, EVERYWHERE)
+
+
 def test_sticker_candidates_find_colored_patch_inside_area() -> None:
     image = skin_image()
-    image[60:80, 60:80] = (200, 40, 160)
-    image[150:170, 150:170] = (200, 40, 160)
+    image[60:80, 60:80] = PURPLE
+    image[150:170, 150:170] = PURPLE
     area = np.zeros((200, 200), np.uint8)
     area[20:120, 20:120] = 255
 
-    candidates = sticker_candidates(image, area)
+    candidates = candidates_of(image, area)
 
-    assert candidates[65:75, 65:75].min() == 255
+    assert candidates[61:79, 61:79].min() == 255
     assert candidates[150:170, 150:170].max() == 0
     assert candidates[25:50, 90:115].max() == 0
 
 
-def test_sticker_candidates_ignore_skin_highlight() -> None:
-    image = np.full((200, 200, 3), (100, 125, 175), np.uint8)
-    image[60:80, 60:80] = (125, 156, 219)
-    area = np.full((200, 200), 255, np.uint8)
+def test_sticker_candidates_ignore_brighter_and_darker_skin() -> None:
+    gain = np.linspace(0.6, 1.1, 200, dtype=np.float32)[None, :, None]
+    image = np.clip(skin_image() * gain, 0, 255).astype(np.uint8)
+    image[60:80, 60:80] = np.clip(skin_image(20) * 1.2, 0, 255).astype(np.uint8)
+    image[120:140, 60:80] = np.clip(skin_image(20) * 0.5, 0, 255).astype(np.uint8)
 
-    assert sticker_candidates(image, area).max() == 0
+    assert candidates_of(image).max() == 0
 
 
 def test_sticker_candidates_drop_tiny_specks() -> None:
     image = skin_image()
-    image[60:64, 60:64] = (200, 40, 160)
-    area = np.full((200, 200), 255, np.uint8)
+    image[60:64, 60:64] = PURPLE
 
-    assert sticker_candidates(image, area).max() == 0
+    assert candidates_of(image).max() == 0
+
+
+def test_sticker_candidates_fill_small_holes_but_keep_skin_gaps() -> None:
+    image = skin_image()
+    image[40:80, 40:80] = PURPLE
+    image[58:62, 58:62] = skin_image(4)
+    image[100:160, 100:160] = PURPLE
+    image[115:145, 115:145] = skin_image(30)
+
+    candidates = candidates_of(image)
+
+    assert candidates[58:62, 58:62].min() == 255
+    assert candidates[120:140, 120:140].max() == 0
+    assert candidates[102:112, 102:158].min() == 255
+
+
+def test_sticker_candidates_drop_pieces_centered_outside_reach() -> None:
+    image = skin_image()
+    image[20:40, 20:40] = PURPLE
+    image[100:120, 100:120] = PURPLE
+    reach = np.zeros((200, 200), np.uint8)
+    reach[80:140, 80:140] = 255
+
+    candidates = sticker_candidates(image, EVERYWHERE, EVERYWHERE, reach)
+
+    assert candidates[20:40, 20:40].max() == 0
+    assert candidates[101:119, 101:119].min() == 255
 
 
 class SyntheticFaceTracker:
@@ -327,7 +361,7 @@ def test_sticker_cover_writes_draft_and_preview(tmp_path: Path) -> None:
     assert not (tmp_path / "cs_stickers.png").exists()
 
 
-def test_sticker_override_builds_rgba_and_touching_triangles(tmp_path: Path) -> None:
+def test_sticker_override_builds_rgba(tmp_path: Path) -> None:
     override = np.zeros((200, 200), np.uint8)
     override[90:110, 90:110] = 255
 
@@ -336,10 +370,3 @@ def test_sticker_override_builds_rgba_and_touching_triangles(tmp_path: Path) -> 
     rgba = cv2.imread(str(tmp_path / "cs_stickers.png"), cv2.IMREAD_UNCHANGED)
     assert rgba.shape == (200, 200, 4)
     assert np.array_equal(rgba[..., 3], override)
-    saved = json.loads((tmp_path / "cs_stickers.json").read_text(encoding="utf-8"))["triangles"]
-    points = warp_points(synthetic_face_points((100.0, 100.0), 60.0), 1.4)
-    assert 0 < len(saved) < len(delaunay_triangles(points))
-    for triangle in saved:
-        corners = points[triangle]
-        assert corners[:, 0].max() >= 90 and corners[:, 0].min() <= 110
-        assert corners[:, 1].max() >= 90 and corners[:, 1].min() <= 110

@@ -4,7 +4,15 @@ import cv2
 import numpy as np
 import pytest
 
-from coverstamp.fx.compose import alpha_over, feather, inner_feather, paste
+from coverstamp.fx.compose import (
+    add_drop_shadow,
+    alpha_over,
+    feather,
+    inner_feather,
+    paste,
+    soften_alpha,
+    split_alpha_parts,
+)
 
 
 def images() -> tuple[np.ndarray, np.ndarray]:
@@ -105,3 +113,51 @@ def test_inner_feather_stays_inside_mask() -> None:
     assert soft[:, :30].max() == 0.0
     assert 0.0 < soft[20, 32] < 1.0
     assert soft[20, 50] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_split_alpha_parts_isolates_each_piece() -> None:
+    rgba = np.zeros((60, 60, 4), np.uint8)
+    rgba[..., :3] = 90
+    rgba[10:50, 10:15, 3] = 255
+    rgba[45:50, 10:50, 3] = 255
+    rgba[20:30, 30:40, 3] = 255
+    rgba[2:4, 55:57, 3] = 255
+
+    parts = split_alpha_parts(rgba, min_area=10)
+
+    assert sorted((x, y, crop.shape[:2]) for crop, x, y in parts) == [
+        (10, 10, (40, 40)),
+        (30, 20, (10, 10)),
+    ]
+    l_shape = next(crop for crop, x, _ in parts if x == 10)
+    assert l_shape[10:20, 20:30, 3].max() == 0
+    assert int((l_shape[..., 3] > 0).sum()) == 40 * 5 + 5 * 35
+
+
+def square_sticker() -> np.ndarray:
+    rgba = np.zeros((40, 40, 4), np.uint8)
+    rgba[..., :3] = (0, 0, 255)
+    rgba[10:30, 10:30] = (255, 255, 255, 255)
+    return rgba
+
+
+def test_soften_alpha_blurs_edges_and_extends_sticker_color() -> None:
+    soft = soften_alpha(square_sticker(), 0.7)
+
+    assert soft[10:30, 10:30, 3].min() == 255
+    assert 0 < soft[9, 20, 3] < 255
+    assert soft[8, 20, 3] < soft[9, 20, 3]
+    assert soft[0:5, 0:5, 3].max() == 0
+    assert np.all(soft[9, 20, :3] > 200)
+
+
+def test_drop_shadow_falls_below_right_and_keeps_sticker() -> None:
+    sticker = square_sticker()
+
+    shadowed = add_drop_shadow(sticker, (1, 2), 1.5, 0.4)
+
+    assert np.array_equal(shadowed[12:28, 12:28], sticker[12:28, 12:28])
+    below, above = shadowed[31, 20], shadowed[8, 20]
+    assert below[3] > above[3]
+    assert below[3] > 0
+    assert below[:3].max() < 60

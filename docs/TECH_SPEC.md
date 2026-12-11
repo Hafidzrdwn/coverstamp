@@ -167,7 +167,7 @@ class CoverAssets:  # covers/assets.py, hasil load dari cache
     stats: dict[str, Any]
     face_points: np.ndarray | None  # (478, 2) piksel cover, atau (3, 2) anchor cadangan
     stickers: np.ndarray | None  # RGBA seukuran cover (c3)
-    sticker_triangles: np.ndarray | None  # (N, 3) indeks titik
+    sticker_parts: list[StickerPart] | None  # tiap stiker utuh + anchor-nya (bagian 11.4)
 
 
 @dataclass
@@ -224,6 +224,8 @@ Overlay ditempel oleh `Renderer`, bukan oleh look. Jadi tiap look cukup menghasi
 ### 8.2 Smoothing
 
 `OneEuroFilter(min_cutoff=1.0, beta=0.01, d_cutoff=1.0)`, dengan `__call__(t, x) -> float` dan `reset()`. `BoxSmoother` memakai 4 filter (x0, y0, x1, y1). Filter di-reset kalau kotak hilang lebih dari 0,3 s, supaya kotak tidak "terbang" dari posisi lama.
+
+`PointsSmoother(min_cutoff, beta, lost_reset_s)` dengan `update(t, points) -> np.ndarray | None` memakai satu `OneEuroFilter` untuk semua koordinat landmark sekaligus (elementwise). Main loop menghaluskan landmark wajah dengan `min_cutoff = 1.5`, `beta = 0.02`, dan reset setelah wajah hilang lebih dari `lost_reset_s`. Tanpa ini, stiker c3 dan elemen c4 ikut bergetar sekitar setengah piksel saat kepala diam.
 
 `BoxHold(hold_s=lost_reset_s)` dengan `update(t, rect) -> Rect | None`: kalau deteksi putus sesaat, kotak terakhir tetap **ditampilkan** paling lama `hold_s`, supaya tidak kedip. Kotak tahanan ini hanya untuk gambar. Trigger dan stamp (bagian 9) tetap memakai kotak segar dari `BoxSmoother`.
 
@@ -335,7 +337,7 @@ Istilah:
 
 **c3 `sticker_face`**: latar ungu, stiker nempel di wajah.
 1. Layer orang = crop kamera, `color_transfer` ke subject stats (strength 0.5). Feather σ 0.6% `cw`. Komposit di atas plate.
-2. Stiker: layer RGBA `c3_stickers.png` dari prepare (bagian 11.4) di-warp per segitiga (`piecewise_warp`) dari landmark wajah cover ke landmark wajah kamu, lalu ditempel. Kalau wajah kamu tidak terdeteksi, stiker tidak digambar dan cover tetap tampil tanpa error. Kalau yang tidak terdeteksi wajah di gambar cover (saat prepare), stiker ditempel memakai similarity transform dari 3 anchor cadangan.
+2. Stiker: tiap stiker dari `c3_stickers.png` (bagian 11.4) **ditempel utuh**: posisinya ikut titik wajahmu (barycentric di segitiga titik warp), sedangkan skala dan rotasinya satu similarity untuk semua stiker. Bentuk stiker tidak pernah gepeng atau melar, walaupun pose wajah di cover (menoleh) beda dengan wajahmu. Kalau wajah kamu tidak terdeteksi, stiker tidak digambar dan cover tetap tampil tanpa error. Kalau yang tidak terdeteksi wajah di gambar cover (saat prepare), stiker ditempel memakai similarity transform dari 3 anchor cadangan.
 3. Huruf di lidah tidak ikut (`include_tongue_letters = false`). Area wajah dan titik warp diperbesar `face_expand` 1.4 (lihat 11.4).
 4. Overlay `pa`.
 
@@ -441,17 +443,25 @@ Override boleh beda ukuran asal perbandingan sisinya sama dengan cover (tolerans
 
 ### 11.4 Stiker c3
 
-Tes awal menunjukkan pemisahan stiker dari kulit secara otomatis **tidak bisa diandalkan**. Karena itu alurnya:
+Draft otomatis memisahkan stiker dari kulit dengan model warna kulit wajah cover. Hasilnya biasanya sudah layak dipakai langsung, dan override tetap ada untuk koreksi. Alurnya:
 
 1. Prepare membuat **draft** `cache/c3_stickers_draft.png`:
    - Area wajah = poligon kontur wajah dari landmark, diperbesar `face_expand` (1.4) dari pusat kontur. Barisan stiker teratas di dahi dan sebagian stiker di pipi kiri berada di luar kontur asli, jadi tanpa perbesaran stiker itu hilang.
    - Dikurangi poligon mata, alis, bibir, dan lubang hidung. Kalau `include_tongue_letters = false`, area bibir sampai dagu (hull titik bibir + kontur dagu) ikut dikurangi supaya huruf di lidah tidak masuk.
-   - Kandidat stiker = piksel dengan `|LAB − median_blur_31(LAB)|` berbobot (0.6, 1.4, 1.4) > 16, atau saturasi > 110 di luar hue kulit (2–22).
-   - Lalu morfologi open 3 + close 9, dan komponen < 40 px dibuang.
-2. Hafidz membuka draft di Photopea (gratis, lewat browser), menghapus bagian kulit yang ikut terpilih, menambal stiker yang belum kena, lalu menyimpannya sebagai `overrides/c3_stickers_mask.png`. Perkiraan waktu 15–30 menit.
-3. Prepare menjalankan ulang dan menghasilkan `cache/c3_stickers.png` (RGBA dari cover + mask) serta daftar segitiga yang dipakai.
+   - Area juga dikurangi bibir yang dilebarkan 7% lebar wajah, garis batang hidung (tebal 4% lebar wajah, supaya kilau hidung tidak terpilih), dan, kalau `include_tongue_letters = false`, semua yang lebih rendah dari 22% tinggi wajah di atas dagu (rahang dan leher).
+   - Model kulit: Gaussian 3D di L\*a\*b\* dari piksel kontur wajah asli dikurangi mata, alis, lubang hidung, dan zona bibir–dagu. Rata-rata dan kovariansnya dihitung robust: 6 putaran, tiap putaran hanya memakai piksel dengan jarak Mahalanobis² < 7,81 (chi-square 3 derajat, 95%). Varians tiap sumbu ditambah 1 supaya tidak singular.
+   - Kandidat stiker = piksel di area dengan jarak Mahalanobis > 4. Lalu open 3 + close 3.
+   - Lubang di dalam kandidat diisi kalau luasnya ≤ 25 px atau rata-rata jarak kulitnya > 2,5, jadi celah kulit di antara stiker tetap terbuka.
+   - Komponen < 30 px dibuang, begitu juga komponen yang titik tengahnya di luar kontur wajah yang diperbesar 1,15 (latar ungu di pinggir area).
+2. Hafidz menyalin draft sebagai `overrides/c3_stickers_mask.png`, kalau perlu sambil membersihkannya dulu di editor gambar.
+3. Prepare menjalankan ulang dan menghasilkan `cache/c3_stickers.png` (RGBA dari cover + mask).
 
-`piecewise_warp` memakai subset ±75 landmark (kontur wajah, alis, 4 titik per mata, 7 titik hidung, 8 titik bibir luar) **plus 36 titik kontur wajah yang diperbesar `face_expand`**, dihitung dengan cara yang sama di wajah cover dan wajah kamera, supaya stiker di luar kontur asli tetap ikut wajah. Triangulasi Delaunay di titik cover, dan hanya segitiga yang beririsan dengan alpha stiker > 0 yang disimpan. Daftar segitiga (indeks ke susunan titik warp ini, bukan ke 478 landmark) disimpan di `cache/c3_stickers.json` supaya runtime cepat.
+**Penempatan stiker.** Titik warp = subset ±75 landmark (kontur wajah, alis, 4 titik per mata, 7 titik hidung, 8 titik bibir luar) **plus 36 titik kontur wajah yang diperbesar `face_expand`**, dihitung dengan cara yang sama di wajah cover dan wajah kamera, supaya stiker di luar kontur asli tetap ikut wajah.
+- Saat aset dimuat: alpha `c3_stickers.png` dipecah per komponen terhubung (stiker yang saling menempel jadi satu potongan). Untuk tiap potongan dicatat pusatnya, segitiga Delaunay titik warp cover yang memuat pusat itu (kalau di luar semua segitiga, pakai yang paling dekat), dan bobot barycentric-nya.
+- Tiap potongan juga diberi pinggiran 5 px dan dirapikan: alpha dilembutkan ke luar (blur σ 0,7; bagian dalam stiker tetap utuh, warna stiker diteruskan ke pinggiran baru), lalu diberi bayangan jatuh tipis (geser (1, 2) px, blur σ 1,5, opasitas 0,35) supaya stiker terlihat menempel di kulit.
+- Tiap frame: satu similarity least squares dari semua titik warp cover ke titik warp wajahmu memberi skala dan rotasi. Pusat tiap potongan = bobot barycentric yang sama di segitiga wajahmu.
+- Hasil skala dan putar tiap potongan (`warp_sprite`) disimpan di state cover dan dipakai ulang selama skala berubah < 2% dan putaran < 1,5°. Potongan ditempel di posisi piksel bulat dengan `paste`, jadi tiap frame cuma ada blending kecil per stiker.
+- Kenapa bukan warp per segitiga: wajah di c3 menoleh, jadi warp per segitiga ke wajah yang menghadap depan membuat stiker di satu pipi gepeng dan di pipi lain melar sampai keluar wajah.
 
 ## 12. Transisi
 

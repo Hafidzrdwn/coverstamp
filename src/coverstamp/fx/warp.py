@@ -44,45 +44,6 @@ def paste_affine(dst: np.ndarray, rgba: np.ndarray, matrix: np.ndarray) -> None:
     region[:] = alpha_over(region, color, alpha.astype(np.float32) / 255.0)
 
 
-def piecewise_warp(
-    rgba: np.ndarray,
-    src_pts: np.ndarray,
-    dst_pts: np.ndarray,
-    triangles: np.ndarray,
-    out_shape: tuple[int, int],
-) -> np.ndarray:
-    out_h, out_w = out_shape
-    out = np.zeros((out_h, out_w, 4), np.uint8)
-    src_h, src_w = rgba.shape[:2]
-    for triangle in triangles:
-        src = np.asarray(src_pts[triangle], np.float32)
-        dst = np.asarray(dst_pts[triangle], np.float32)
-        dx, dy, dw, dh = cv2.boundingRect(dst)
-        x0, y0 = max(dx, 0), max(dy, 0)
-        x1, y1 = min(dx + dw, out_w), min(dy + dh, out_h)
-        if x1 <= x0 or y1 <= y0:
-            continue
-        sx, sy, sw, sh = cv2.boundingRect(src)
-        sx0, sy0 = max(sx, 0), max(sy, 0)
-        sx1, sy1 = min(sx + sw, src_w), min(sy + sh, src_h)
-        if sx1 <= sx0 or sy1 <= sy0:
-            continue
-        matrix = cv2.getAffineTransform(
-            (src - (sx0, sy0)).astype(np.float32), (dst - (x0, y0)).astype(np.float32)
-        )
-        patch = cv2.warpAffine(
-            rgba[sy0:sy1, sx0:sx1],
-            matrix,
-            (x1 - x0, y1 - y0),
-            flags=cv2.INTER_LINEAR,
-            borderMode=cv2.BORDER_REPLICATE,
-        )
-        inside = np.zeros((y1 - y0, x1 - x0), np.uint8)
-        cv2.fillConvexPoly(inside, np.round(dst - (x0, y0)).astype(np.int32), 1)
-        cv2.copyTo(patch, inside, out[y0:y1, x0:x1])
-    return out
-
-
 def delaunay_triangles(points: np.ndarray) -> np.ndarray:
     points = np.asarray(points, np.float32)
     x0, y0 = np.floor(points.min(axis=0)) - 1
@@ -95,3 +56,41 @@ def delaunay_triangles(points: np.ndarray) -> np.ndarray:
     indices = distances.argmin(axis=2)
     exact = distances.min(axis=2).max(axis=1) < 0.5
     return indices[exact].astype(np.int32)
+
+
+def barycentric_anchor(
+    point: np.ndarray, points: np.ndarray, triangles: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    corners = np.asarray(points, np.float64)[triangles]
+    origin, edge_b, edge_c = (
+        corners[:, 0],
+        corners[:, 1] - corners[:, 0],
+        corners[:, 2] - corners[:, 0],
+    )
+    offset = np.asarray(point, np.float64) - origin
+    det = edge_b[:, 0] * edge_c[:, 1] - edge_b[:, 1] * edge_c[:, 0]
+    det = np.where(np.abs(det) < 1e-9, np.nan, det)
+    weight_b = (offset[:, 0] * edge_c[:, 1] - offset[:, 1] * edge_c[:, 0]) / det
+    weight_c = (edge_b[:, 0] * offset[:, 1] - edge_b[:, 1] * offset[:, 0]) / det
+    weights = np.stack([1.0 - weight_b - weight_c, weight_b, weight_c], axis=1)
+    # Inside a triangle every weight is >= 0; outside all of them, the least negative is nearest.
+    best = int(np.nanargmax(weights.min(axis=1)))
+    return triangles[best], weights[best].astype(np.float32)
+
+
+def warp_sprite(
+    rgba: np.ndarray, linear: np.ndarray, pivot: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    height, width = rgba.shape[:2]
+    corners = np.array([[0, 0], [width, 0], [0, height], [width, height]], np.float64) - pivot
+    mapped = corners @ np.asarray(linear, np.float64).T
+    low, high = np.floor(mapped.min(axis=0)), np.ceil(mapped.max(axis=0))
+    size = (int(high[0] - low[0]), int(high[1] - low[1]))
+    matrix = np.hstack([linear, (-(linear @ pivot) - low)[:, None]])
+    color = cv2.warpAffine(
+        np.ascontiguousarray(rgba[..., :3]), matrix, size, borderMode=cv2.BORDER_REPLICATE
+    )
+    alpha = cv2.warpAffine(
+        np.ascontiguousarray(rgba[..., 3]), matrix, size, borderMode=cv2.BORDER_CONSTANT
+    )
+    return color, alpha.astype(np.float32) / 255.0, (-low).astype(np.float32)
