@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
@@ -74,3 +75,33 @@ def test_read_frame_returns_none_at_end_without_loop() -> None:
 def test_open_source_missing_file_raises(tmp_path: Path) -> None:
     with pytest.raises(CameraError, match="tidak ditemukan"):
         open_source(CameraConfig(), tmp_path / "nope.mp4")
+
+
+class RecordingWebcam:
+    def __init__(self, index: int, backend: int) -> None:
+        self.backend = backend
+        self.props: list[int] = []
+
+    def isOpened(self) -> bool:
+        return True
+
+    def set(self, prop: int, value: float) -> bool:
+        self.props.append(prop)
+        return True
+
+    def read(self) -> tuple[bool, np.ndarray]:
+        return True, np.zeros((720, 1280, 3), np.uint8)
+
+    def release(self) -> None:
+        pass
+
+
+def test_webcam_requests_mjpg_after_size_and_fps(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cv2, "VideoCapture", RecordingWebcam)
+
+    capture = open_source(CameraConfig(), None)
+
+    assert capture.props[-1] == cv2.CAP_PROP_FOURCC
+    assert {cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT, cv2.CAP_PROP_FPS} <= set(
+        capture.props[:-1]
+    )

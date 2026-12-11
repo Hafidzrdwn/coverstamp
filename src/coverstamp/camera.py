@@ -62,10 +62,12 @@ def _open_webcam(cfg: CameraConfig, backend: int) -> cv2.VideoCapture | None:
     if not capture.isOpened():
         capture.release()
         return None
-    capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     capture.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.width)
     capture.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.height)
     capture.set(cv2.CAP_PROP_FPS, cfg.fps)
+    # DSHOW falls back to raw YUY2 when size or fps is set after the FOURCC, and raw 720p
+    # only fits ~10 fps through USB 2.0. MJPG must be requested last to get 30 fps.
+    capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     # DSHOW can report "opened" while another app holds the camera; only a real read proves it.
     ok, _ = capture.read()
     if not ok:

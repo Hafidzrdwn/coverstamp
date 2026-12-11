@@ -78,7 +78,7 @@ Untuk latar bersih, pilihannya: edit manual 8 gambar, atau otomatis (segmentasi 
 - Windows 10/11, PowerShell. Pakai `pathlib` untuk semua path.
 - Python **3.12** lewat `uv`. Paket MediaPipe terbaru (diuji 0.10.32) **tidak punya** `mp.solutions` lagi. Wajib pakai **Tasks API** (`mediapipe.tasks.python.vision`) dengan file model `.task`/`.tflite`.
 - Anggap MediaPipe jalan di CPU saja di Windows.
-- Kamera dibuka dengan `cv2.VideoCapture(index, cv2.CAP_DSHOW)`, minta MJPG 1280×720 @ 30. Kalau gagal, coba `cv2.CAP_MSMF`, lalu tampilkan pesan error yang jelas: cek index kamera, cek izin kamera Windows (Settings → Privacy & security → Camera → izinkan desktop apps), dan tutup aplikasi lain yang memakai kamera.
+- Kamera dibuka dengan `cv2.VideoCapture(index, cv2.CAP_DSHOW)`, minta MJPG 1280×720 @ 30. Urutan set-nya: ukuran → fps → FOURCC MJPG **paling akhir**. Kalau FOURCC di-set duluan, DSHOW kembali ke YUY2 mentah, dan 720p YUY2 cuma muat sekitar 10 fps lewat USB 2.0 (terukur di webcam Hafidz: 10 fps vs 30 fps). Kalau gagal, coba `cv2.CAP_MSMF`, lalu tampilkan pesan error yang jelas: cek index kamera, cek izin kamera Windows (Settings → Privacy & security → Camera → izinkan desktop apps), dan tutup aplikasi lain yang memakai kamera.
 - Dependency runtime: `mediapipe`, `opencv-python`, `numpy`, `imageio-ffmpeg`. Dependency dev: `pytest`, `ruff`. Jangan tambah dependency lain tanpa persetujuan.
 - `imageio-ffmpeg` sudah membawa binary ffmpeg sendiri, jadi tidak perlu install ffmpeg manual.
 
