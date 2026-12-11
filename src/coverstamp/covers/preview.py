@@ -1,11 +1,12 @@
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from coverstamp.camera import FRAME_SIZE
-from coverstamp.config import AppConfig
+from coverstamp.config import AppConfig, TransitionConfig
 from coverstamp.covers.assets import CACHE_DIR, CoverAssets, load_assets
 from coverstamp.covers.spec import COVERS
 from coverstamp.geometry import center_rect, cover_fit
@@ -63,15 +64,19 @@ def preview_grid(
 ) -> np.ndarray:
     frame_h, frame_w = frame.shape[:2]
     rect = center_rect(frame_w, frame_h, PREVIEW_RECT_FRAC)
-    renderer = Renderer(assets, cfg)
+    # The preview checks how a cover looks once stamped, not the first frame of its entrance.
+    renderer = Renderer(assets, replace(cfg, transition=TransitionConfig(kind="hardcut")))
     cells = []
-    for cover_id in cover_ids:
-        stack = CoverStack([cover_id])
-        stack.stamp(rect, 0.0)
-        rendered = renderer.render(frame, 0.0, stack, mask, face, rect)
-        cells.append(
-            _label(cv2.resize(rendered, PREVIEW_CELL, interpolation=cv2.INTER_AREA), cover_id)
-        )
+    try:
+        for cover_id in cover_ids:
+            stack = CoverStack([cover_id])
+            stack.stamp(rect, 0.0)
+            rendered = renderer.render(frame, 0.0, stack, mask, face, rect)
+            cells.append(
+                _label(cv2.resize(rendered, PREVIEW_CELL, interpolation=cv2.INTER_AREA), cover_id)
+            )
+    finally:
+        renderer.close()
     return _grid(cells)
 
 

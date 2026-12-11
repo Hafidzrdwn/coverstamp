@@ -26,7 +26,7 @@ lost_reset_s = 0.3
 order = ["c1", "c2", "c4", "c8", "c3", "c5", "c6", "c7"]
 
 [transition]
-kind = "punch"          # "hardcut", "punch", atau "flash"
+kind = "punch"            # "hardcut", "punch", atau "flash"
 
 [output]
 dir = "output"

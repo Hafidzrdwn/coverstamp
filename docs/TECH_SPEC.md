@@ -47,7 +47,7 @@ Dokumen ini adalah sumber kebenaran proyek. Kalau kode dan dokumen ini berbeda, 
 | Bentuk cover | Ikut kotak hijau (melar/gepeng), kecuali overlay label & judul yang rasionya tetap | Hafidz + Claude |
 | Kotak hijau | Ikut terekam | Hafidz |
 | Setelah 8 cover | Stamp berhenti sampai reset (`R`) | Hafidz |
-| Efek muncul | Hard cut / punch / flash, dipilih di config, default hard cut | Hafidz |
+| Efek muncul | Hard cut / punch / flash, dipilih di config, default punch (dipilih setelah mencoba ketiganya) | Hafidz |
 | Rekam | Satu tombol mulai/stop (`Spasi`), video bisu | Hafidz |
 | Latar bersih | Otomatis dibuat sekali, bisa ditimpa file manual | Hafidz |
 | Urutan cover | Warna selang-seling: c1, c2, c4, c8, c3, c5, c6, c7 | Hafidz (aturan) / Claude (urutan) |
@@ -76,7 +76,7 @@ Untuk latar bersih, pilihannya: edit manual 8 gambar, atau otomatis (segmentasi 
 ## 5. Batasan teknis
 
 - Windows 10/11, PowerShell. Pakai `pathlib` untuk semua path.
-- Python **3.12** lewat `uv`. Paket MediaPipe terbaru (diuji 0.10.32) **tidak punya** `mp.solutions` lagi. Wajib pakai **Tasks API** (`mediapipe.tasks.python.vision`) dengan file model `.task`/`.tflite`.
+- Python **3.12** lewat `uv`. Paket MediaPipe terbaru (diuji 1.3.0) **tidak punya** `mp.solutions` lagi. Wajib pakai **Tasks API** (`mediapipe.tasks.python.vision`) dengan file model `.task`/`.tflite`.
 - Anggap MediaPipe jalan di CPU saja di Windows.
 - Kamera dibuka dengan `cv2.VideoCapture(index, cv2.CAP_DSHOW)`, minta MJPG 1280×720 @ 30. Urutan set-nya: ukuran → fps → FOURCC MJPG **paling akhir**. Kalau FOURCC di-set duluan, DSHOW kembali ke YUY2 mentah, dan 720p YUY2 cuma muat sekitar 10 fps lewat USB 2.0 (terukur di webcam Hafidz: 10 fps vs 30 fps). Kalau gagal, coba `cv2.CAP_MSMF`, lalu tampilkan pesan error yang jelas: cek index kamera, cek izin kamera Windows (Settings → Privacy & security → Camera → izinkan desktop apps), dan tutup aplikasi lain yang memakai kamera.
 - Dependency runtime: `mediapipe`, `opencv-python`, `numpy`, `imageio-ffmpeg`. Dependency dev: `pytest`, `ruff`. Jangan tambah dependency lain tanpa persetujuan.
@@ -100,7 +100,7 @@ Waktu dihitung dengan `time.perf_counter()` dalam detik (float) sejak aplikasi m
 
 ```
 coverstamp/
-├─ AGENTS.md · CLAUDE.md · pyproject.toml · config.toml · .gitignore
+├─ README.md · AGENTS.md · CLAUDE.md · pyproject.toml · config.toml · .gitignore
 ├─ docs/TECH_SPEC.md · docs/PROMPTS.md
 ├─ assets/
 │  ├─ covers/              c1.png … c8.jpg (gambar dari Hafidz, TIDAK di-commit)
@@ -193,7 +193,9 @@ LOOKS: dict[str, LookFn]
 
 
 class Renderer:  # render.py
-    def __init__(self, assets: dict[str, CoverAssets], cfg: AppConfig) -> None: ...
+    def __init__(
+        self, assets: dict[str, CoverAssets], cfg: AppConfig, workers: int = RENDER_WORKERS
+    ) -> None: ...
     def render(
         self,
         frame: np.ndarray,
@@ -203,6 +205,7 @@ class Renderer:  # render.py
         face: FaceLandmarks | None,
         box: Rect | None,
     ) -> np.ndarray: ...
+    def close(self) -> None: ...  # hentikan thread render, dipanggil saat aplikasi keluar
 ```
 
 Overlay ditempel oleh `Renderer`, bukan oleh look. Jadi tiap look cukup menghasilkan isi cover.
@@ -262,6 +265,7 @@ Warna `#39FF14` (BGR `(20, 255, 57)`), tebal `max(2, round(frame_w / 640))` px, 
 - `CoverStack(order: list[str])`:
   - `stamp(rect, t) -> StampedCover | None`: mengembalikan None kalau sudah penuh.
   - `reset()`, `items`, `is_full`, `next_cover_id`.
+  - `upcoming_ids() -> list[str]`: id cover yang sudah di-stamp plus `next_cover_id` (kalau ada). Dipakai untuk memutuskan tracker mana yang perlu jalan (bagian 6).
 - Urutan default: `["c1", "c2", "c4", "c8", "c3", "c5", "c6", "c7"]`.
 - Cover baru selalu digambar paling atas.
 - Mulai rekam (`Spasi`) otomatis me-reset tumpukan dan timer, jadi tiap take mulai bersih. Saat tidak merekam (mode latihan), timer tetap jalan.
@@ -459,7 +463,7 @@ Draft otomatis memisahkan stiker dari kulit dengan model warna kulit wajah cover
 3. Prepare menjalankan ulang dan menghasilkan `cache/c3_stickers.png` (RGBA dari cover + mask).
 
 **Penempatan stiker.** Titik warp = subset ±75 landmark (kontur wajah, alis, 4 titik per mata, 7 titik hidung, 8 titik bibir luar) **plus 36 titik kontur wajah yang diperbesar `face_expand`**, dihitung dengan cara yang sama di wajah cover dan wajah kamera, supaya stiker di luar kontur asli tetap ikut wajah.
-- Saat aset dimuat: alpha `c3_stickers.png` dipecah per komponen terhubung (stiker yang saling menempel jadi satu potongan). Untuk tiap potongan dicatat pusatnya, segitiga Delaunay titik warp cover yang memuat pusat itu (kalau di luar semua segitiga, pakai yang paling dekat), dan bobot barycentric-nya.
+- Saat aset dimuat: alpha `c3_stickers.png` dipecah per komponen terhubung (stiker yang saling menempel jadi satu potongan). Komponen < 20 px (bintik sisa) dibuang. Untuk tiap potongan dicatat pusatnya, segitiga Delaunay titik warp cover yang memuat pusat itu (kalau di luar semua segitiga, pakai yang paling dekat), dan bobot barycentric-nya.
 - Tiap potongan juga diberi pinggiran 5 px dan dirapikan: alpha dilembutkan ke luar (blur σ 0,7; bagian dalam stiker tetap utuh, warna stiker diteruskan ke pinggiran baru), lalu diberi bayangan jatuh tipis (geser (1, 2) px, blur σ 1,5, opasitas 0,35) supaya stiker terlihat menempel di kulit.
 - Tiap frame: satu similarity least squares dari semua titik warp cover ke titik warp wajahmu memberi skala dan rotasi. Pusat tiap potongan = bobot barycentric yang sama di segitiga wajahmu.
 - Hasil skala dan putar tiap potongan (`warp_sprite`) disimpan di state cover dan dipakai ulang selama skala berubah < 2% dan putaran < 1,5°. Potongan ditempel di posisi piksel bulat dengan `paste`, jadi tiap frame cuma ada blending kecil per stiker.
@@ -536,7 +540,7 @@ lost_reset_s = 0.3
 order = ["c1", "c2", "c4", "c8", "c3", "c5", "c6", "c7"]
 
 [transition]
-kind = "hardcut"          # "hardcut", "punch", atau "flash"
+kind = "punch"            # "hardcut", "punch", atau "flash"
 
 [output]
 dir = "output"
@@ -569,7 +573,7 @@ Semua tracker live memakai `RunningMode.VIDEO`. `PersonSegmenter` menghaluskan m
 ## 17. Performa
 
 - Target: preview ≥ 24 fps di 1280×720 dengan 8 cover tampil, di laptop Windows biasa (CPU).
-- Segmentasi hanya jalan kalau ada cover yang butuh. Face tracker hanya jalan kalau c3 atau c4 sudah di-stamp.
+- Segmentasi hanya jalan kalau ada cover yang butuh. Face tracker hanya jalan kalau c3 atau c4 sudah di-stamp atau jadi cover berikutnya (bagian 6).
 - Semua yang statis disimpan di `StampedCover.state` saat stamp: plate yang sudah di-resize, overlay, posisi, dan mask region.
 - Tidak boleh ada loop Python per piksel. Pakai operasi `cv2`/`numpy` yang tervektorisasi. `float32` hanya dipakai di bagian yang memang perlu.
 - Ukur dengan overlay `D` (waktu per tahap). Optimasi yang dipakai (Fase 11), diukur satu per satu dengan `me.mp4` dan 8 cover:
@@ -584,8 +588,8 @@ Semua tracker live memakai `RunningMode.VIDEO`. `PersonSegmenter` menghaluskan m
 
 ## 18. Testing
 
-- **Otomatis (`uv run pytest`)**: semua logika murni, yaitu geometry, smoothing, gestures (dengan landmark sintetis), triggers, stack, overlay anchor, transitions, `slots_to_write`, fungsi fx pada array sintetis, validasi `COVERS`, dan loader config.
-- **Preview gambar diam**: `uv run coverstamp preview --image samples/me.jpg [--cover c3]` merender ke-8 cover (rect = 60% frame, di tengah) di atas foto lalu menyimpan `output/preview_grid.png` (grid 2×4). Segmentasi dan wajah di sini memakai mode IMAGE. Ini cara utama agent mengecek tampilan secara visual: buka PNG-nya dan lihat.
+- **Otomatis (`uv run pytest`)**: semua logika murni, yaitu geometry, smoothing, gestures (dengan landmark sintetis), triggers, stack, overlay anchor, transitions, `slots_to_write`, fungsi fx pada array sintetis, validasi `COVERS`, dan loader config. Bagian yang menyentuh MediaPipe atau kamera (`Trackers`, `open_source`, `run_app`) dites dengan tracker dan kamera palsu, termasuk pesan error untuk pengguna.
+- **Preview gambar diam**: `uv run coverstamp preview --image samples/me.jpg [--cover c3]` merender ke-8 cover (rect = 60% frame, di tengah, tanpa transisi apa pun `kind`-nya) di atas foto lalu menyimpan `output/preview_grid.png` (grid 2×4). Segmentasi dan wajah di sini memakai mode IMAGE. Ini cara utama agent mengecek tampilan secara visual: buka PNG-nya dan lihat.
 - **Video file**: `uv run coverstamp run --source samples/me.mp4` menjalankan alur penuh tanpa webcam.
 - **Manual (Hafidz)**: tes live per fase, mengikuti daftar cek di `PROMPTS.md`.
 

@@ -16,6 +16,12 @@ def gray_frame() -> np.ndarray:
     return np.full(FRAME_SHAPE, 128, np.uint8)
 
 
+def config_with_transition(kind: str) -> AppConfig:
+    cfg = AppConfig()
+    cfg.transition.kind = kind
+    return cfg
+
+
 def test_draw_box_paints_outline_only() -> None:
     img = np.zeros((720, 1280, 3), np.uint8)
 
@@ -37,7 +43,7 @@ def test_render_draws_cover_and_box(fake_assets: dict[str, CoverAssets]) -> None
     stack = CoverStack(["c1"])
     stack.stamp(Rect(100, 100, 400, 300), 0.0)
 
-    out = Renderer(fake_assets, AppConfig()).render(
+    out = Renderer(fake_assets, config_with_transition("hardcut")).render(
         frame, 0.0, stack, None, None, Rect(600, 200, 300, 200)
     )
 
@@ -53,7 +59,8 @@ def test_render_stacks_newer_cover_on_top(fake_assets: dict[str, CoverAssets]) -
     stack.stamp(Rect(100, 100, 400, 300), 0.0)
     stack.stamp(Rect(300, 200, 400, 300), 1.0)
 
-    out = Renderer(fake_assets, AppConfig()).render(gray_frame(), 1.0, stack, None, None, None)
+    renderer = Renderer(fake_assets, config_with_transition("hardcut"))
+    out = renderer.render(gray_frame(), 1.0, stack, None, None, None)
 
     bottom_only = out[120:180, 120:180].reshape(-1, 3).mean(axis=0)
     assert bottom_only == pytest.approx(fake_assets["c1"].plate[0, 0], abs=3)
@@ -65,7 +72,8 @@ def test_render_pastes_overlays(fake_assets: dict[str, CoverAssets]) -> None:
     rect = Rect(100, 100, 400, 300)
     stack.stamp(rect, 0.0)
 
-    out = Renderer(fake_assets, AppConfig()).render(gray_frame(), 0.0, stack, None, None, None)
+    renderer = Renderer(fake_assets, config_with_transition("hardcut"))
+    out = renderer.render(gray_frame(), 0.0, stack, None, None, None)
 
     overlay = stack.items[0].state["overlays"][0][1]
     center = (rect.y + overlay.y + overlay.h // 2, rect.x + overlay.x + overlay.w // 2)
@@ -86,11 +94,11 @@ def test_cover_state_keeps_overlay_aspect(fake_assets: dict[str, CoverAssets]) -
 def render_at(
     fake_assets: dict[str, CoverAssets], kind: str, t: float, stack: CoverStack
 ) -> np.ndarray:
-    cfg = AppConfig()
-    cfg.transition.kind = kind
     for cover in stack.items:
         cover.state.clear()
-    return Renderer(fake_assets, cfg).render(gray_frame(), t, stack, None, None, None)
+    return Renderer(fake_assets, config_with_transition(kind)).render(
+        gray_frame(), t, stack, None, None, None
+    )
 
 
 def one_cover_stack() -> CoverStack:

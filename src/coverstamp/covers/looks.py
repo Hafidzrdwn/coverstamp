@@ -23,9 +23,6 @@ from coverstamp.geometry import Rect, cover_fit
 from coverstamp.tracking.face import FaceLandmarks, face_anchor_points, warp_points
 
 PERSON_THRESHOLD = 0.5
-SILHOUETTE_GRAIN_SIGMA = 9.0
-SILHOUETTE_SIGMA_FRAC = 0.025
-SIDELIGHT_SIGMA_FRAC = 0.008
 # Torn-paper edge: grain size in px and how far (relative to the soft edge) it pushes the cut.
 PAPER_JAG_SIGMA = 1.5
 PAPER_JAG_AMPLITUDE = 0.35
@@ -139,13 +136,13 @@ def blur_silhouette(ctx: LookContext) -> np.ndarray:
     mask = _window_mask(ctx)
     if not mask.any():
         return plate
-    sigma = params.get("feather_frac", SILHOUETTE_SIGMA_FRAC) * ctx.rect.w
-    alpha = np.clip(feather(mask, sigma) * params["alpha_gain"], 0.0, 1.0)
+    alpha = np.clip(
+        feather(mask, params["feather_frac"] * ctx.rect.w) * params["alpha_gain"], 0.0, 1.0
+    )
     color_hex = ctx.assets.stats.get("silhouette_hex", params["silhouette_fallback"])
     out = alpha_over(plate, _solid(plate, color_hex), alpha)
     grain_area = (alpha > params["grain_min_alpha"]).astype(np.float32)
-    sigma_grain = params.get("grain_sigma", SILHOUETTE_GRAIN_SIGMA)
-    return add_grain(out, sigma_grain, _grain(ctx), grain_area)
+    return add_grain(out, params["grain_sigma"], _grain(ctx), grain_area)
 
 
 def red_sidelight(ctx: LookContext) -> np.ndarray:
@@ -161,8 +158,7 @@ def red_sidelight(ctx: LookContext) -> np.ndarray:
     )
     lit = (levels * light[None, :]).astype(np.uint8)
     layer = duotone(lit, params["dark_hex"], params["light_hex"], params["gamma"])
-    sigma = params.get("feather_frac", SIDELIGHT_SIGMA_FRAC) * ctx.rect.w
-    out = alpha_over(plate, layer, inner_feather(mask, sigma))
+    out = alpha_over(plate, layer, inner_feather(mask, params["feather_frac"] * ctx.rect.w))
     return add_grain(out, params["grain_sigma"], _grain(ctx))
 
 

@@ -51,7 +51,7 @@ class CoversConfig:
 
 @dataclass
 class TransitionConfig:
-    kind: str = "hardcut"
+    kind: str = "punch"
 
 
 @dataclass

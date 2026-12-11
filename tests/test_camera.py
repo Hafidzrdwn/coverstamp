@@ -89,7 +89,7 @@ class RecordingWebcam:
         self.props.append(prop)
         return True
 
-    def read(self) -> tuple[bool, np.ndarray]:
+    def read(self) -> tuple[bool, np.ndarray | None]:
         return True, np.zeros((720, 1280, 3), np.uint8)
 
     def release(self) -> None:
@@ -105,3 +105,39 @@ def test_webcam_requests_mjpg_after_size_and_fps(monkeypatch: pytest.MonkeyPatch
     assert {cv2.CAP_PROP_FRAME_WIDTH, cv2.CAP_PROP_FRAME_HEIGHT, cv2.CAP_PROP_FPS} <= set(
         capture.props[:-1]
     )
+
+
+def test_webcam_tries_dshow_then_msmf_and_explains_the_fix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tried: list[int] = []
+
+    class ClosedWebcam(RecordingWebcam):
+        def isOpened(self) -> bool:
+            tried.append(self.backend)
+            return False
+
+    monkeypatch.setattr(cv2, "VideoCapture", ClosedWebcam)
+
+    with pytest.raises(CameraError, match="izin kamera") as error:
+        open_source(CameraConfig(index=2), None)
+
+    assert tried == [cv2.CAP_DSHOW, cv2.CAP_MSMF]
+    assert "index 2" in str(error.value)
+    assert "tutup aplikasi lain" in str(error.value)
+
+
+def test_webcam_held_by_another_app_on_dshow_falls_back_to_msmf(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class BusyOnDshow(RecordingWebcam):
+        def read(self) -> tuple[bool, np.ndarray | None]:
+            if self.backend == cv2.CAP_DSHOW:
+                return False, None
+            return super().read()
+
+    monkeypatch.setattr(cv2, "VideoCapture", BusyOnDshow)
+
+    capture = open_source(CameraConfig(), None)
+
+    assert capture.backend == cv2.CAP_MSMF
